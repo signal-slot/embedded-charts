@@ -279,3 +279,78 @@ fn anti_aliased_huge_radius() {
         let _ = draw_chart(&chart, &values(&[1.0, 2.0]), vp);
     }
 }
+
+/// Ordinary-sized and huge viewports reaching the i32 limits, for the
+/// background fill and the title. `(x, y, width, height)`.
+const LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (0, 0, 240, 240),
+    (i32::MAX - 240, 0, 240, 240),
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+    (i32::MAX - 100, 0, 240, 240),
+    (0, i32::MAX - 100, 240, 240),
+    (i32::MAX - 20, i32::MAX - 20, 40, 40),
+    (i32::MAX, i32::MAX, 240, 240),
+    (i32::MIN, i32::MIN, 240, 240),
+    (i32::MIN, 0, 1, 240),
+    (0, i32::MIN, 240, 240),
+    (0, 0, u32::MAX, 240),
+    (0, 0, 240, u32::MAX),
+    (i32::MIN, i32::MIN, u32::MAX, u32::MAX),
+];
+
+/// Draws a pie and a donut, with and without a background, into every
+/// viewport of [`LIMIT_VIEWPORTS`].
+fn assert_draws_near_the_limits(title: Option<&str>) {
+    let data = values(&[1.0, 2.0]);
+    for inner in [None, Some(20)] {
+        for background in [None, Some(Rgb565::BLACK)] {
+            let mut b = PieChart::<Rgb565>::builder().radius(40);
+            if let Some(inner) = inner {
+                b = b.donut(inner);
+            }
+            let chart = b.build().unwrap();
+            let mut cfg = ChartConfig::<Rgb565> {
+                background_color: background,
+                ..Default::default()
+            };
+            cfg.title = title.map(|t| t.try_into().unwrap());
+            assert_draws_clipped(LIMIT_VIEWPORTS, |vp, t| {
+                chart.draw(&data, &cfg, vp, t).unwrap();
+            });
+        }
+    }
+}
+
+#[test]
+fn background_near_the_limits() {
+    assert_draws_near_the_limits(None);
+}
+
+#[test]
+fn title_near_the_limits() {
+    for title in ["Title", &"W".repeat(64), &"a\n".repeat(32)] {
+        assert_draws_near_the_limits(Some(title));
+    }
+}
+
+/// A title that fits i32 next to the limit is still drawn in full.
+#[test]
+fn title_next_to_the_limit_is_drawn() {
+    let chart = PieChart::<Rgb565>::builder().radius(40).build().unwrap();
+    let cfg = ChartConfig::<Rgb565> {
+        title: Some("Title".try_into().unwrap()),
+        ..Default::default()
+    };
+    let data = values(&[1.0, 2.0]);
+    let pixels = |x, y| {
+        let mut t = RecordingTarget::<Rgb565>::new();
+        let vp = Rectangle::new(Point::new(x, y), Size::new(240, 240));
+        chart.draw(&data, &cfg, vp, &mut t).unwrap();
+        t.pixels()
+    };
+    let far = i32::MAX - 240;
+    assert_eq!(pixels(far, 0), pixels(0, 0));
+    assert_eq!(pixels(0, far), pixels(0, 0));
+}

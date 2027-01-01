@@ -1,5 +1,6 @@
 //! Pie chart implementation.
 
+use crate::chart::axis_line::drawable_rect;
 use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig};
 use crate::data::{DataPoint, DataSeries};
 use crate::error::{ChartError, ChartResult};
@@ -34,7 +35,8 @@ const TITLE_BOTTOM: u32 = 18;
 /// without any column or row (also a viewport of 30 rows or fewer with a
 /// title) gets no pie, and `draw` still succeeds. A viewport of fewer than 18
 /// rows gets no title either; a title wider than the viewport reaches past its
-/// sides.
+/// sides. Next to the `i32` limits, a title that would reach past them is left
+/// out.
 ///
 /// The title is black, or white if the background color of the config passed
 /// to [`draw`](Chart::draw) converts to the same color as black. Only that
@@ -396,6 +398,17 @@ where
             .x
             .saturating_add((viewport.size.width / 2) as i32);
         let title_y = viewport.top_left.y.saturating_add(15);
+
+        // embedded-graphics adds to text positions in `i32`: leave out a title
+        // whose extent, in 6x10 glyphs, does not fit.
+        let half = 3 * title.len() as i32 + 1;
+        let height = 10 * (1 + title.matches('\n').count() as i32);
+        let fits = |at: i32, before: i32, after: i32| {
+            at.checked_sub(before).is_some() && at.checked_add(after).is_some()
+        };
+        if !fits(title_x, half, half) || !fits(title_y, 10, height) {
+            return Ok(());
+        }
 
         Text::with_alignment(
             title,
@@ -1373,10 +1386,12 @@ where
 
         // Draw background if specified
         if let Some(bg_color) = config.background_color {
-            Rectangle::new(viewport.top_left, viewport.size)
-                .into_styled(PrimitiveStyle::with_fill(bg_color))
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)?;
+            // Only the part that a fill can reach near the `i32` limits.
+            if let Some(area) = drawable_rect(viewport, target.bounding_box()) {
+                area.into_styled(PrimitiveStyle::with_fill(bg_color))
+                    .draw(target)
+                    .map_err(|_| ChartError::RenderingError)?;
+            }
         }
 
         // Calculate the actual center position within the viewport
