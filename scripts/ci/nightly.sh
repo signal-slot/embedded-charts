@@ -208,6 +208,12 @@ NO_STD_WEEKLY=(
     "tests/no-std-run/sweep-style|qemu-system-arm qemu-system-riscv|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh|./check.sh --self-test"
     "tests/no-std-run/sweep-ops|qemu-system-arm qemu-system-riscv|thumbv6m-none-eabi riscv32imac-unknown-none-elf||./check.sh && cargo test --locked --features libm-math|./check.sh --self-test"
     "tests/no-std-run/m0-full|qemu-system-arm|thumbv6m-none-eabi||./check.sh|./selftest.sh"
+    "tests/no-std-run/interrupts|qemu-system-arm|thumbv6m-none-eabi thumbv7em-none-eabihf||./check.sh|./check.sh --self-test"
+    "tests/no-std-run/drivers|qemu-system-arm|thumbv6m-none-eabi||./check.sh|./check.sh --self-test"
+    "tests/no-std-run/sweep-fpu|qemu-system-arm|thumbv7em-none-eabihf|llvm-tools|./check.sh|./check.sh --self-test"
+    "tests/no-std-run/riscv-virt|qemu-system-riscv|riscv32imac-unknown-none-elf||./check.sh|bash ./selftest.sh"
+    "tests/no-std-run/riscv-virt-imc|qemu-system-riscv|riscv32imc-unknown-none-elf|llvm-tools|bash ./check.sh|bash ./selftest.sh"
+    "tests/no-std-run/an385-v7m|qemu-system-arm|thumbv7m-none-eabi||./check.sh|./selftest.sh"
     "hardware/qemu-an505-m5stack|qemu-system-arm|thumbv8m.main-none-eabi||./check.sh|./check.sh --selftest"
     "hardware/qemu-an505-shield|qemu-system-arm|thumbv8m.main-none-eabi||./check.sh --selftest|"
 )
