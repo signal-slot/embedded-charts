@@ -15,6 +15,13 @@ use embedded_charts::{
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 use robustness_support::*;
 
+/// Viewports of ordinary size that reach past `i32::MAX`.
+const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+];
+
 fn draw_default(pts: &[Point2D], viewport: Rectangle) {
     let mut data = StaticDataSeries::<Point2D, 256>::new();
     for p in pts {
@@ -441,5 +448,49 @@ fn clipping_target_line() {
         assert_draws_clipped::<Rgb565>(CLIPPING_VIEWPORTS, |viewport, target| {
             let _ = chart.draw(&clipping_series(), chart.config(), viewport, target);
         });
+    }
+}
+
+#[test]
+fn clipping_target_line_past_limit() {
+    use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
+    use embedded_charts::chart::{MarkerShape, MarkerStyle};
+    use embedded_charts::grid::{GridBuilder, GridSpacing};
+    for background in [false, true] {
+        let builder = || {
+            let b = LineChart::builder().with_title("T");
+            if background {
+                b.background_color(Rgb565::BLACK)
+            } else {
+                b
+            }
+        };
+        let marker = MarkerStyle {
+            shape: MarkerShape::Circle,
+            size: 6,
+            color: Rgb565::RED,
+            visible: true,
+        };
+        let grid = GridBuilder::new()
+            .horizontal_linear(GridSpacing::Auto)
+            .vertical_linear(GridSpacing::Pixels(20));
+        let x_axis = LinearAxis::new(0.0, 2.0, AxisOrientation::Horizontal, AxisPosition::Bottom);
+        let y_axis = LinearAxis::new(0.0, 3.0, AxisOrientation::Vertical, AxisPosition::Left);
+        let charts = [
+            builder(),
+            builder().with_markers(marker),
+            builder().fill_area(Rgb565::BLUE),
+            builder().fill_area(Rgb565::BLUE).smooth(true),
+            builder()
+                .with_grid(grid.build())
+                .with_x_axis(x_axis)
+                .with_y_axis(y_axis),
+        ];
+        for chart in charts {
+            let chart = chart.build().unwrap();
+            assert_draws_clipped::<Rgb565>(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                let _ = chart.draw(&clipping_series(), chart.config(), viewport, target);
+            });
+        }
     }
 }
