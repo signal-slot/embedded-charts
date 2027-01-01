@@ -534,7 +534,13 @@ where
             let max_y: f32 = data_bounds.max_y.into();
 
             let norm_value = if max_y > min_y {
-                (data_y - min_y) / (max_y - min_y)
+                let range = max_y - min_y;
+                if range.is_finite() {
+                    (data_y - min_y) / range
+                } else {
+                    // The range is wider than `f32` holds; halves of it fit.
+                    (data_y / 2.0 - min_y / 2.0) / (max_y / 2.0 - min_y / 2.0)
+                }
             } else {
                 0.5
             };
