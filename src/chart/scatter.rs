@@ -1297,10 +1297,14 @@ where
 
         // Draw background if specified
         if let Some(bg_color) = config.background_color {
-            Rectangle::new(viewport.top_left, viewport.size)
-                .into_styled(PrimitiveStyle::with_fill(bg_color))
-                .draw(target)
-                .map_err(|_| ChartError::RenderingError)?;
+            // Near the `i32` limits only the part on the target can be filled.
+            if let Some(area) =
+                crate::chart::axis_line::drawable_rect(viewport, target.bounding_box())
+            {
+                area.into_styled(PrimitiveStyle::with_fill(bg_color))
+                    .draw(target)
+                    .map_err(|_| ChartError::RenderingError)?;
+            }
         }
 
         // Grid, points and axes share the plot area of the passed config.
