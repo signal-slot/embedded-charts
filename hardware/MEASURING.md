@@ -10,6 +10,8 @@ it is on-board data; fill the tables in from your own runs.
 
 One flash per board serves all runs: the USB/IP link moves about 21 KiB in
 208 s, so never reflash to change a scenario or a switch. Send commands instead.
+At that rate the FRDM image of section 1 takes about 232 s (an estimate from its
+size, not measured).
 
 ## 1. Setup
 
@@ -29,9 +31,12 @@ cargo run --release                     # flashes once and attaches RTT
 ```
 
 Link-time size of the release image (`cargo build --release --locked`, then
-`size`): text 24380, data 0, bss 2256 bytes (rustc 1.100.1; text+data
-24380 bytes, 4292 bytes under the 28672-byte limit). This is a link-time
-figure, not an on-board measurement, and it moves with the compiler version.
+`size`): text 23980, data 0, bss 2256 bytes (commit 4cb9c04b, stable rustc
+1.101.0; text+data 23980 bytes, 4692 bytes under the 28672-byte limit). This is
+a link-time figure, not an on-board measurement, and it moves with the compiler
+version. **Build with stable Rust**: 1.88.0 makes a much larger image (text
+45536 at the same commit), over the limit. `scripts/hardware_check.sh` fails a
+default FRDM image over the limit (rustc 1.100 or newer).
 
 Commands go to RTT **down channel 0**. Use an RTT terminal that can write to
 it (`probe-rs attach --chip MCXA153 <elf>` or `probe-rs run`'s terminal), and
@@ -245,6 +250,11 @@ that can be lost without any `ERR`. Save the full terminal log. A log made by
 `hardware/run.sh` has both of the FRDM's `READY` lines, so it names the math
 backend; set `RUN_RAWLOG=<file>` to keep the raw output as well.
 
+Keep the whole terminal log, with the commands and the replies; do not cut out
+the `RUN` lines. `hardware/run.sh` writes the replies to stdout and echoes the
+commands (`> run 25`) to stderr, so keep stderr too, for example with
+`2>> frdm-session.txt`.
+
 ### FRDM-MCXA153
 
 ```
@@ -353,13 +363,17 @@ firmware draws the label `<scn> <platform> <renderer> fnv=<8 hex>` in the top
 **Camera (tailvision-02, once the Core Basic is plugged in).** After the last
 `run` of each block, take one frame of the panel and read the label. It must
 equal the scenario, `platform`, `renderer` and `fnv` of the last RUN line.
-Record the result in the "camera label confirmed" column.
+Record the result in the "Label read on the panel" column.
 
 An `ERR ...` line is a result too: record it and do not retry blindly.
 `PANIC` (on the FRDM also `HARDFAULT pc=...`) is followed by no `END`: the
 firmware has stopped. Reset the board, send `scn` and `opt` again (the switches
 are back at their defaults) and repeat the block. `hardware/run.sh` prints the
-`PANIC` or `HARDFAULT` line and exits non-zero without waiting for `END`.
+`PANIC` or `HARDFAULT` line and exits non-zero without waiting for `END`. It
+does the same, with exit code 2, for such a line that comes right after an
+`END`. On the FRDM, `probe-rs` itself halts the chip on a hard fault, so the
+`HARDFAULT` line is not printed there: `run.sh` shows the message and stack
+trace of `probe-rs` instead, also with exit code 2.
 
 **Save a rerun after an error in a separate log** (for example `m5-rerun.log`),
 with the whole block, `scn` and `opt` included. `hardware/kernel-reference`
@@ -437,7 +451,7 @@ min over those runs. Leave nothing prefilled.
 
 ### M5Stack Core Basic (us)
 
-| Board | Scenario | Switch | Value | N | Median us | Min us | fnv | Camera label confirmed |
+| Board | Scenario | Switch | Value | N | Median us | Min us | fnv | Label read on the panel |
 |---|---|---|---|---|---|---|---|---|
 | M5Stack Core Basic | k_sqrt | platform | native | | | | | |
 | M5Stack Core Basic | k_sqrt | platform | generic | | | | | |
@@ -519,12 +533,37 @@ section 4 do not have. `hardware/measure-tables.sh --help` gives the details.
 line, a panic or a `HARDFAULT` line, no `END n=<n>` or one that does not match
 the number of `RUN` lines, a checksum that changes within it, a damaged `RUN`
 line, run numbers other than 0..n-1, or, for a kernel (`k_*`), fewer than 20
-kept runs. A later valid block of the same configuration replaces an earlier
-one. A chart rerun that fails in every run prints no `RUN` line: if the log has
+kept runs. A `RUN` line counts as damaged also when it is not
+`RUN key=value ...` with single spaces. It also refuses a block whose `lit`
+value changes between runs (the warm-up included), that has more than 1000
+`RUN` lines or a time that is not from 1 to 4294967295, or that follows a
+`READY` line of another board.
+
+A later valid block of the same configuration replaces an earlier one. If the
+later block is refused, the script uses the older valid one and exits 1, until
+a still later valid rerun. A chart rerun that fails in every run prints no `RUN` line: if the log has
 the `OK scn=<s>` reply for it (since the last `READY`), the earlier row of `<s>`
 is no longer valid and the scenario is refused until a later valid block;
-otherwise "Log notes" warns that a chart row may be out of date. The exit code
-is 1 in both cases. Read "Log notes" in the output.
+otherwise "Log notes" warns that a chart row may be out of date.
+
+| Exit code of `measure-tables.sh` | Meaning |
+|---|---|
+| 0 | every table row of the boards in the logs has a valid block, every result is keep or remove, no refused rerun was passed over and nothing else in the next row applies |
+| 1 | a result is not enough data, a table row has no valid block (refused or missing), a later rerun block was refused so that an older valid block is used (until a later valid rerun), a chart run failed without a `RUN` line and no later valid block replaces it, a `PANIC` or `HARDFAULT` line stands outside a block, a `READY` line names a board that has no `RUN` line in the logs, the `READY` lines of one board name different math backends, or a log has no `RUN` line |
+| 2 | wrong usage, a log cannot be read or a log has NUL bytes |
+
+**Read "Log notes" in the output even when the exit code is 0.** It says, for
+example, which block was used where a scenario was run again.
+
+**Look at the "Spread" column before you believe a surprising `remove`.** "Log
+notes" warns about a time under half or over twice the median of its block and
+about a chart block with fewer than 4 kept runs; neither changes the exit code.
+A smaller error from one changed digit passes: the line still looks valid. An
+outlier often shows as a large spread, but a small change can alter a result
+near the 5% limit without showing. Check the row's `RUN` lines in the
+log, and rerun the block if in doubt. The loss of a whole rerun block, with its
+`END n=`, leaves no trace either: the script then uses the older block. Compare
+"Log notes" with the reruns you made.
 
 **The three results:**
 
@@ -572,4 +611,4 @@ per-board lines and for the "Both boards" lines, which repeat the notes:
 - `k_sqrt`, `k_sin`, `k_cos`: whether the results are correct. Their fnv hashes
   result bits, so these are judged on speed only.
 - The 1 px tolerance, wherever a note reports a differing fnv (section 2).
-- The "Camera label confirmed" column, which the script leaves empty.
+- The "Label read on the panel" column, which the script leaves empty.

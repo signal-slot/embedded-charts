@@ -193,15 +193,20 @@ attach (an adapter that is already attached is reused and left attached),
 build the release image, flash only what changed, wait for `READY`, send the
 commands, print the protocol lines (`READY`, `SCENARIO`, `RUN`, `INFO`,
 `ERR`, `OK`, `SCN`, `OPT`) up to each `END` or `END n=<n>` on stdout (a `PANIC`
-line is printed and ends the session with a non-zero exit), stop `probe-rs run`
+or `HARDFAULT` line, also one right after an `END`, is printed and ends the
+session with exit code 2), stop `probe-rs run`
 (it never exits on its own) or close the serial port, and detach, also on errors and Ctrl-C.
-Progress goes to stderr.
+Progress goes to stderr. A restart of the firmware between or during the
+commands also ends the session with exit code 2. A failed draw or a wrong number
+of runs prints `BAD:` on stderr and gives exit code 1 at the end. On the
+MCXA153, `probe-rs` itself halts the chip on a hard fault or a core reset: the
+script then shows its message and stack trace and exits 2.
 
 - **MCXA153:** `probe-rs run --chip MCXA153 --preverify <elf>` (needs
   probe-rs-tools >= 0.32.0). `--preverify` skips the flash when the image
   already on the chip matches. The first flash over the link is slow (about
-  208 s for 21 KiB; the image is now about 24 KiB, so expect a little longer,
-  not measured here); later runs with an unchanged image only verify. probe-rs sends input
+  208 s for 21 KiB; for the 23980-byte image of "Image sizes" that rate gives
+  about 232 s, an estimate, not measured); later runs with an unchanged image only verify. probe-rs sends input
   to RTT down channel 0 only from its interactive prompt, so the runner runs it
   under util-linux `script` (a pseudo-terminal) and types each command into
   it, followed by Enter (CR). The firmware must create down channel 0 before
@@ -240,8 +245,11 @@ hardware/run.sh check m5stack-core-basic core.log
 compares it with the host reference line of the same name on `name kind n
 radius ok draw fnv lit`. It prints `MATCH <name>`, `DIFF <name>
 <field>=<board>/<ref>`, `MISSING <name>` or `NOREF <name>` per line and a
-summary, and exits 0 only if all match. `cycles`, `us` and `stack` are not
-compared. The reference is made by
+summary, and exits 0 only if all match. It also prints an `ERROR` line and exits
+1 for a failed or cut-off run, a line of another board, an impossible time, or a
+reference that is cut off, holds measured times or has no `RUN` line
+(`hardware/run.sh --help` lists them). `cycles`, `us` and
+`stack` are not compared. The reference is made by
 
 ```sh
 cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference -- <board>
@@ -275,13 +283,11 @@ hardware/run.sh check frdm-mcxa153 mcxa.log ref.log
 
 ## Image sizes
 
-Link-time figures from release builds at commit ef98978 (the same numbers came
-out at 83e524c), measured in the task machine image on 2026-12-20. They are not on-board measurements, and they move
-with the compiler version. "Current" in this section and in the Core Basic
-checklist below means commit ef98978, not the tip of the repository: a build
-of a later commit can differ in size. The MCXA153 firmware and, in an image with the esp
-toolchain (see "Building the Core Basic firmware"), the Core Basic firmware
-were built; **neither was flashed or run on a board**.
+Link-time figures from release builds. The rows marked 4cb9c04b were measured at
+that commit on 2027-01-01; the others are older, and those marked ef98978 came
+out the same at 83e524c. They are not on-board measurements, and they move with
+the compiler version and the locked crates: a build of a later commit can differ
+in size. Both firmwares were built; **neither was flashed or run on a board**.
 
 MCXA153 (`cd hardware/frdm-mcxa153 && cargo build --release --locked`,
 `thumbv8m.main-none-eabi`, `opt-level = "z"`, LTO; `size` text/data/bss in
@@ -292,16 +298,19 @@ bytes):
 | before the command port (commit ca5e5e9) | stable, version not recorded | 21516 | 0 | 2124 |
 | first command firmware, before the shrink | stable, version not recorded | 56388 | 0 | 2196 |
 | after the shrink (earlier tip) | 1.100.1 | 30144 | 0 | 2196 |
-| current, `cargo build --release` | 1.100.1 (20ddd0171 2026-11-25) | 24612 | 0 | 2256 |
-| current, `cargo +1.88.0 build --release` | 1.88.0 (6b00bc388 2025-06-23) | 36812 | 0 | 2256 |
+| ef98978, `cargo build --release` | 1.100.1 (20ddd0171 2026-11-25) | 24612 | 0 | 2256 |
+| ef98978, `cargo +1.88.0 build --release` | 1.88.0 (6b00bc388 2025-06-23) | 36812 | 0 | 2256 |
+| 4cb9c04b, `cargo build --release --locked` | 1.101.0 (4fe83d837 2026-12-22) | 23980 | 0 | 2256 |
+| 4cb9c04b, `cargo +1.88.0 build --release --locked` | 1.88.0 (6b00bc388 2025-06-23) | 45536 | 0 | 2256 |
 
-The current image is about 3.0 KiB of text larger than the one before the
-command port. Its 24612 bytes of text+data leave 4060 bytes under the
-28672-byte (28 KiB) budget.
+At 4cb9c04b with stable Rust the image is 2464 bytes of text larger than the one
+before the command port. Its 23980 bytes of text+data leave 4692 bytes under
+the 28672-byte (28 KiB) budget. `scripts/hardware_check.sh` fails a default
+image over that budget (with rustc 1.100 or newer).
 
-**The 1.88.0 row is not a shippable size.** With the linker-script fix the
-1.88.0 build links, but at 36812 bytes of text it is about 36.8 KiB and exceeds
-the 28 KiB budget. Build the firmware to flash with the stable toolchain.
+**The 1.88.0 rows are not a shippable size.** With the linker-script fix the
+1.88.0 build links, but at 45536 bytes of text it exceeds the 28 KiB budget.
+Build the firmware to flash with the stable toolchain.
 
 Core Basic (`cd hardware/m5stack-core-basic && cargo +esp build --release
 --locked`, `xtensa-esp32-none-elf`, build-std, `opt-level = "s"`, fat LTO). The
@@ -313,27 +322,34 @@ app.bin` (espflash 4.7.0):
 | before the commands (2026-12-13) | esp | about 114 KiB | | | |
 | command firmware, before the shrink (task image 20261214-1445) | esp | 137904 | | | |
 | after the shrink (task image 20261214-1445) | esp | 129152 | 80945 | 1748 | 194860 |
-| current | esp 1.100.0-nightly (860c29730 2026-11-16, 1.100.0.0) | 144080 | 96221 | 1748 | 194860 |
+| ef98978 (esp-hal 1.2.3) | esp 1.100.0-nightly (860c29730 2026-11-16, 1.100.0.0) | 144080 | 96221 | 1748 | 194860 |
+| 4cb9c04b (esp-hal 1.3.0) | esp 1.100.0-nightly (860c29730 2026-11-16, 1.100.0.0) | 128160 | 80985 | 1488 | 195376 |
 
-Most of `bss` is the `.stack` region (194744 bytes); real `.bss` is 116 bytes.
-The current image is 14928 bytes larger than the one measured after the
-shrink; what was added in between was not traced here.
+Most of `bss` is the `.stack` region (194496 bytes at 4cb9c04b, where real
+`.bss` is 880 bytes). The differences between the rows were not traced here.
 
 ## Building the Core Basic firmware
 
-**Where it was built, and where it was not built.** It was built only in task
-machine image ubuntu+embedded-charts generation 20261214-1445 or later, which
-has espup's `esp` toolchain. The build (esp-hal 1.2.3, mipidsi 0.10 and
-esp-println 0.18 as pinned in `hardware/m5stack-core-basic/Cargo.lock`)
-compiles without changes there; a clean build takes about 1.5 minutes. On
-machines without the esp toolchain the firmware is not built; that includes the
-machine that ran this plan's acceptance check. It was never built outside such
-an image. It was never flashed or run on a board in this work, so no board
-result exists.
-Build checks already done at commit ef98978 (`cargo +esp build --release
---locked`, esp 1.100.0-nightly, espflash 4.7.0): item 1's build succeeds, and
-item 2's `espflash save-image` gives 144080 bytes, equal to the table. The
-other items need the board.
+**Where it was built, and where it was not built.** It was built on this
+project's task machines, which have espup's `esp` toolchain. The build
+(esp-hal 1.3.0, esp-bootloader-esp-idf 0.7.0, mipidsi 0.10 and esp-println 0.18
+as pinned in `hardware/m5stack-core-basic/Cargo.lock`) needs esp toolchain
+1.100 or newer; a clean build takes about 1.5 minutes. It was never flashed or
+run on a board in this work, so no board result exists.
+
+**Start-up, an emulator result, not an on-board one.** With the earlier lock file
+(esp-hal 1.2.3 with xtensa-lx-rt 0.23.0), built with the esp 1.100 toolchain,
+the image did not start in an emulated ESP32: output ended at
+`boot: Loaded app from partition at offset 0x10000`, with no `READY`. The
+committed lock file has the update that made it start there (esp-hal 1.3.0,
+xtensa-lx-rt 0.24.0). [m5stack-boot-check.sh](m5stack-boot-check.sh) boots the
+firmware in Espressif's QEMU. For what to do if `READY` does not come on a
+board, see [MEASURING.md](MEASURING.md), section 1.
+
+Build checks done at commit 4cb9c04b (`cargo +esp build --release --locked`, esp
+1.100.0-nightly, espflash 4.7.0): item 1's build succeeds, and item 2's
+`espflash save-image` gives 128160 bytes, equal to the table. The other items
+need the board.
 The math backend is chosen at build time with a cargo feature (see "Math
 backend"), not by a run-time command. The person with the board checks:
 
@@ -343,8 +359,8 @@ backend"), not by a run-time command. The person with the board checks:
    builds it. Flash and monitor it through `hardware/run.sh` with adapter
    `m5stack-core-basic-console` (it runs `espflash flash --chip esp32 --port
    <tty> <elf>`), or run `espflash` by hand.
-2. The image size espflash prints (`App/part. size`) against the 144080 bytes
-   of the table above (129152 after the shrink, 137904 before it, about
+2. The image size espflash prints (`App/part. size`) against the 128160 bytes
+   of the table above (144080 at ef98978, 129152 after the shrink, 137904 before it, about
    114 KiB before the commands); `espflash save-image --chip esp32
    target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo img.bin` gives
    the same number without a board. Report it if it differs.
