@@ -245,6 +245,20 @@ m5stack_boot() {
         hardware/m5stack-core-basic/target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo
 }
 
+# hardware/qemu-frdm-firmware/: the emulator, ELF and real-ELF checks of the
+# FRDM-MCXA153 firmware, each with its self-test. A pass is not an on-board
+# result.
+frdm_emulator() {
+    need_pkgs qemu-system-arm shellcheck binutils python3
+    export CARGO_INCREMENTAL=0
+    shellcheck hardware/qemu-frdm-firmware/*.sh
+    local script
+    for script in check check-selftest elf-check elf-check-selftest real-elf-check real-elf-check-selftest; do
+        echo "--- $script.sh"
+        bash "hardware/qemu-frdm-firmware/$script.sh"
+    done
+}
+
 # security.yml security-audit and cargo-deny (the licence report moved to
 # the nightly: it is a report and failed nothing)
 security_audit() {
@@ -321,6 +335,12 @@ if changed hardware/m5stack-core-basic/ hardware/chart-bench/ hardware/m5stack-b
     check "m5stack boot in QEMU (m5stack-boot.yml)" m5stack_boot
 else
     skip "m5stack boot in QEMU (m5stack-boot.yml)" "no change to its paths"
+fi
+if changed hardware/qemu-frdm-firmware/ hardware/frdm-mcxa153/ hardware/chart-bench/ hardware/frdm-shield/ \
+    hardware/run.sh src/ Cargo.toml; then
+    check "FRDM firmware in QEMU and its ELF (qemu-frdm-firmware)" frdm_emulator
+else
+    skip "FRDM firmware in QEMU and its ELF (qemu-frdm-firmware)" "no change to its paths"
 fi
 if changed Cargo.toml Cargo.lock deny.toml; then
     check "security audit (security.yml)" security_audit

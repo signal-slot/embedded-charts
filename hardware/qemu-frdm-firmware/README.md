@@ -36,6 +36,13 @@ firmware (it still needs `cargo`, for the host reference of the charts).
 The comparison expects exactly the command list of this check (25 runs per
 variant), so it is not a checker for logs from a board.
 
+## In CI
+
+The gate (`scripts/ci/gate.sh`, function `frdm_emulator`) runs `shellcheck` on
+the scripts here, then `check.sh`, `elf-check.sh` and `real-elf-check.sh`, each
+followed by its self-test. On a pull request it does so only when a path the
+checks depend on changed.
+
 ## ELF check of the real image
 
 `check.sh` runs an emulator build of the firmware source, linked for the
@@ -62,6 +69,38 @@ file is missing. The self-test exits 0 when `elf-check.sh` behaves as expected,
 The check reads the ELF section headers, not the load segments or a flashed
 image. **A pass of either check is not an on-board result**: flashing, the boot
 ROM and the start on a board are not covered.
+
+## Running the real ELF
+
+`real-elf-check.sh` runs the real image, built in `../frdm-mcxa153` as it is
+flashed, on the same emulated machine (FPU and DSP off). It talks to it over the
+firmware's own RTT buffers through QEMU's gdb stub
+([`real-elf-client.py`](real-elf-client.py)). It compares `fnv` and `lit` of
+the kernel runs with `expected.txt`, and the standard charts with
+`../run.sh check`. Unlike `check.sh`, it covers the real `rtt-target` and
+`memory.x`.
+
+```sh
+./real-elf-check.sh                  # build the firmware, emulate, compare
+./real-elf-check.sh <ELF>            # the same with an ELF that is already built
+./real-elf-check.sh --compare <log>  # compare a saved log only
+./real-elf-check-selftest.sh         # show that real-elf-check.sh fails when it should
+```
+
+Needs `cargo`, `qemu-system-arm`, `python3` 3.7 or newer and, to build, the
+target `thumbv8m.main-none-eabi`; `--compare` needs only `cargo`. The self-test
+needs the same. `LOG=<file>` saves the emulator's output. Exit status: 0
+everything matches; 1 a wrong value, a missing or extra run, `ERR`, `PANIC`,
+`HARDFAULT`, no answer, or a build or QEMU failure; 2 a tool is missing, or
+wrong usage; 130 or 143 if interrupted. The self-test exits 0 when all its cases
+behave, 1 when one does not and 2 when a tool is missing; if its first, unchanged
+run fails, it exits with that run's status.
+
+**A pass is not an on-board result.** The emulated machine has 32 KiB of RAM
+instead of 24, so a stack or an access that leaves the real RAM does not fault;
+its flash is writable; and it has no cycle counter. The boot ROM, clocks, a
+debug probe and flashing are not covered. The cycle counts are not
+measurements.
 
 ## What is the real firmware here
 
