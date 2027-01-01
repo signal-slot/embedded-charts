@@ -102,6 +102,12 @@ pub struct PieChartStyle<C: PixelColor> {
     ///   the two slice colors (not against the background, so no seam
     ///   shows between slices).
     ///
+    /// Neighbouring slices narrower than a pixel share their pixels: each is
+    /// blended over the ones before it, in slice order, also where the run of
+    /// such slices continues across the start angle. A run of more slices
+    /// than there are pixels for cannot show them all: the last ones stay
+    /// visible, and the earliest fade and can be lost.
+    ///
     /// Slice outlines ([`border`](Self::border)) and labels are not drawn,
     /// with or without anti-aliasing. `None` (the default) renders exactly
     /// as with the feature off.
@@ -596,6 +602,20 @@ where
         let hi = radius - 0.5;
         let (lo_sq, hi_sq) = (lo * lo, hi * hi);
         let has_seams = hi >= lo && visible_count >= 2;
+        // The slice whose seam is taken first, and its wedge: the first one,
+        // unless a run of thin slices continues across the start angle. Then
+        // it is the slice that begins the run. The seam there blends against
+        // the wide slice before it, which would wipe out the seams of the
+        // run's other part, just past the start angle. Thin is narrower at
+        // the arc than a pixel, which is how far a seam reaches from its ray.
+        let wide_slice = |s: &PieSlice| visible(s) && (s.end_angle - s.start_angle) * radius >= 1.0;
+        let first_seam = match slices.iter().find(|s| visible(s)) {
+            Some(first) if !wide_slice(first) => {
+                slices.iter().rposition(wide_slice).map_or(0, |i| i + 1)
+            }
+            _ => 0,
+        };
+        let first_wedge = slices[..first_seam].iter().filter(|s| visible(s)).count();
         // Integer pre-test of a seam's start ray, so the seam's direction
         // is computed only next to it. With `L = |px| + |py|` and `S` the
         // wedge's start direction (scaled by 2^20), the seam's `along` and
@@ -703,19 +723,25 @@ where
             };
 
             // The last seam that covers the pixel wins, as when the seams
-            // were drawn one over the other in slice order (but see `base`).
+            // were drawn one over the other in slice order from `first_seam`
+            // on (but see `base`).
             if has_seams && d2 >= lo_sq && d2 <= hi_sq {
                 let mut hit = None;
                 // Offset y up, and `L`, for the integer pre-test.
                 let (px, py) = (dx as i64, -(dy as i64));
                 let l1 = px.abs() + py.abs();
                 // Index of the current visible slice's wedge.
-                let mut k = 0;
-                for (i, slice) in slices.iter().enumerate() {
+                let mut k = first_wedge;
+                let (before_first, from_first) = slices.split_at(first_seam);
+                let order = (first_seam..).zip(from_first);
+                for (i, slice) in order.chain((0..).zip(before_first)) {
                     if !visible(slice) {
                         continue;
                     }
                     if let Some(slack) = seam_slack {
+                        if k == wedges.len() {
+                            k = 0;
+                        }
                         let s = wide(wedges[k].start);
                         k += 1;
                         let margin = slack * l1;
