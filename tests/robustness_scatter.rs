@@ -578,3 +578,34 @@ proptest! {
         draw(&b.build().unwrap(), &pts, vp, None);
     }
 }
+
+/// Ordinary-sized viewports next to the last `i32` coordinate, and one wider
+/// than `i32` holds.
+const BACKGROUND_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (0, 0, 240, 240),
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+    (0, 0, u32::MAX, 240),
+    (0, 0, 240, u32::MAX),
+];
+
+#[test]
+fn regression_background_fill_next_to_i32_max() {
+    for shape in [
+        PointShape::Circle,
+        PointShape::Square,
+        PointShape::Diamond,
+        PointShape::Triangle,
+    ] {
+        let chart = ScatterChart::<Rgb565>::builder()
+            .point_shape(shape)
+            .background_color(Rgb565::BLUE)
+            .build()
+            .unwrap();
+        let data: Series = clipping_series();
+        assert_draws_clipped(BACKGROUND_VIEWPORTS, |viewport, target| {
+            let _ = chart.draw(&data, chart.config(), viewport, target);
+        });
+    }
+}
