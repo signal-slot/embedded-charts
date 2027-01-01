@@ -39,12 +39,14 @@ Co-Authored-By: A Name <name@example.com>
 These steps are for correcting the entries as fragments. [Release step 3](../CONTRIBUTING.md#-release-process) normally copies the output of `scripts/changelog_entries.sh` instead. Use only one of the two ways.
 
 Work on the release branch, in a clone with the full history and the tags. Replace `v0.4.0` by the tag of the last release.
+If the clone does not have that tag, run `git fetch --tags`. If the tag still does not exist, use the id of the release commit instead.
 
 1. `scripts/changelog_from_commits.sh missing v0.4.0..HEAD` prints the `feat`, `fix`, `perf` and breaking commits without an entry. Decide for each whether users must know of it. If so, write a fragment for it by hand. Commits from before this rule can have their entry in `docs/CHANGELOG.md` already. It also prints the breaking commits that have entries but no breaking one.
 2. `scripts/changelog_from_commits.sh write v0.4.0..HEAD` writes one fragment for each commit with an entry. It never overwrites a fragment, and it commits nothing. If a commit of the range already has a fragment, it writes none.
-3. Read all fragments and correct them: the section, the text, and entries of commits that were reverted later. Move a breaking entry to `### Breaking changes` if its commit had only a plain `Changelog:` block. The script warns of such commits.
+3. Read all fragments and correct them: the section, the text, and entries of commits that were reverted later. Move a breaking entry to `### Breaking changes` if its commit had only a plain `Changelog:` block. The script warns of such commits and of [reverted commits](#reverted-commits).
+   Remove bullets about internal tools or tests only, as [release step 3](../CONTRIBUTING.md#-release-process) does for the other way. A bullet that is an instruction, to correct or drop an older entry, you carry out by hand and then remove.
 4. `scripts/changelog_fragments.sh check`, then `preview`, then `assemble`.
-5. Review `docs/CHANGELOG.md` with `git diff` and commit it.
+5. Review `docs/CHANGELOG.md` with `git diff`. Check that `### Breaking changes` is the first subsection of `[Unreleased]`, as [release step 3](../CONTRIBUTING.md#-release-process) asks: `assemble` does not move headings that are already there. Then commit the file.
 
 `list` instead of `write` only prints the entries. `--help` prints all rules of the script.
 
@@ -61,12 +63,23 @@ Bullets after other text below a block are not entries. The script names each on
 - A later commit can replace an earlier entry under a changed title. For example, "… does less work" can become "… does less work on ordinary data". Keep only the later one.
 - A bullet that only tells how to change another entry, such as "In the entry X, drop these words", is not an entry. It is an instruction for the person who prepares the release, who carries it out and deletes the bullet.
 
-**If a block is faulty**, for example without a bullet, or with a bullet after a trailer or a `---` line, the script names the commit, and `write` writes nothing. Go around that commit with two runs, and write its fragment by hand:
+### Reverted commits
+
+`list` and `write` warn if a commit of the range reverts another one of the range that has an entry. They read git's line `This reverts commit <id>` and a line `Reverts <from>..<to>`, outside code blocks.
+The warning names both commits. The entry stays, and the exit status does not change, because the change may have been applied again later.
+Check whether the change is in the release. If it is not, delete its entry from its fragment. If it was applied again, keep one entry for it.
+A warning that a range cannot be resolved or holds no commit means that you check by hand what was reverted.
+A revert that is worded in another way gets no warning.
+
+**If a block is faulty**, for example without a bullet, or with a bullet after a trailer or a `---` line, the script names the commit, and `write` writes nothing. Run `write` on each part of the range between the faulty commits, the oldest part first, and write the fragment of each faulty commit by hand. For two faulty commits, `<first>` being the older one:
 
 ```bash
-scripts/changelog_from_commits.sh write 'v0.4.0..<commit>^'
-scripts/changelog_from_commits.sh write '<commit>..HEAD'
+scripts/changelog_from_commits.sh write 'v0.4.0..<first>^'
+scripts/changelog_from_commits.sh write '<first>..<second>^'
+scripts/changelog_from_commits.sh write '<second>..HEAD'
 ```
+
+With one faulty commit, these are two runs. A part without an entry writes nothing. A run warns of a revert only if both commits are in its part, so run `list` on the whole range for the warnings; it prints them also when it reports faults.
 
 ### Special cases
 

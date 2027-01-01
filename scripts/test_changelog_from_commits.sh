@@ -674,6 +674,76 @@ shallow_case() {
     done
 }
 
+# A commit that reverts another one of the range whose entry is gathered.
+revert_case() {
+    local command base before last first second taken range back ranged short nothing unknown zero
+    repo="$tmp/work-revert"
+    rm -rf "$repo"
+    cp -R "$one" "$repo"
+    base=$(git -C "$repo" rev-parse HEAD)
+
+    printf 'feat: taken back\n\nChangelog:\n- **Taken back.** Text.\n' | commit "$repo"
+    taken=$(git -C "$repo" rev-parse HEAD)
+    printf 'Revert "feat: taken back"\n\nThis reverts commit %s.\n' "$taken" | commit "$repo"
+    back=$(id "$repo" HEAD)
+    for command in list write; do
+        run "$repo" "$command" "$base..HEAD"
+        exits "revert-exit-$command" 0
+        says "revert-warns-$command" \
+            "commit $back: warning: reverts commit ${taken:0:12}, whose entry is still gathered"
+    done
+    says revert-keeps-the-entry "**Taken back.**" "$repo/docs/changelog.d/0001-${taken:0:12}.md"
+    rm -f "$repo"/docs/changelog.d/0*.md
+
+    before=$(git -C "$repo" rev-parse HEAD)
+    printf 'fix: one\n\nChangelog:\n- **Rebased one.** Text.\n' | commit "$repo"
+    first=$(id "$repo" HEAD)
+    printf 'chore: no entry\n' | commit "$repo"
+    printf 'fix: two\n\nChangelog:\n- **Rebased two.** Text.\n' | commit "$repo"
+    second=$(id "$repo" HEAD)
+    last=$(git -C "$repo" rev-parse HEAD)
+    printf 'revert merge of a branch\n\nReverts %s..%s (the commits of a rebase merge).\n' \
+        "$before" "$last" | commit "$repo"
+    ranged=$(id "$repo" HEAD)
+    printf 'revert again\n\nReverts %s..%s.\n' "${before:0:12}" "${last:0:12}" | commit "$repo"
+    short=$(id "$repo" HEAD)
+    run "$repo" list "$base..HEAD"
+    exits revert-range-exit 0
+    for command in "$ranged $first" "$ranged $second" "$short $first" "$short $second"; do
+        says "revert-range ($command)" \
+            "commit ${command% *}: warning: reverts commit ${command#* }, whose entry is still gathered"
+    done
+
+    zero=0123456789abcdef0123456789abcdef01234567
+    printf 'revert unknown\n\nReverts %s..%s.\n' "$zero" "$last" | commit "$repo"
+    unknown=$(id "$repo" HEAD)
+    printf 'revert nothing\n\nReverts %s..%s\n' "$last" "$last" | commit "$repo"
+    nothing=$(id "$repo" HEAD)
+    run "$repo" write HEAD~2..HEAD~0
+    exits revert-unresolved-exit 0
+    says revert-unresolved \
+        "commit $unknown: warning: reverts the range $zero..$last, which cannot be resolved"
+    says revert-empty-range \
+        "commit $nothing: warning: reverts the range $last..$last, which holds no commit"
+
+    # Neither code blocks nor sentences are revert lines.
+    before=$(git -C "$repo" rev-parse HEAD)
+    printf 'fix: kept\n\nChangelog:\n- **Kept.** Text.\n' | commit "$repo"
+    taken=$(git -C "$repo" rev-parse HEAD)
+    range="$before..$taken"
+    # shellcheck disable=SC2016  # the backticks are a code fence
+    printf 'docs: how it is written\n\n```\nThis reverts commit %s.\nReverts %s\n```\n' \
+        "$taken" "$range" | commit "$repo"
+    run "$repo" list "$before..HEAD"
+    printf 'commits: 2, entries: 1\n' > "$tmp/want-err"
+    same revert-in-a-code-block "$tmp/want-err" "$tmp/err"
+    printf 'docs: prose\n\nReverts are rare.\nReverts %s would lose it.\nIt says: Reverts %s\nReverts added..faded\n' \
+        "$range" "$range" | commit "$repo"
+    run "$repo" list "$before..HEAD"
+    printf 'commits: 3, entries: 1\n' > "$tmp/want-err"
+    same sentences-with-reverts "$tmp/want-err" "$tmp/err"
+}
+
 all_cases() {
     local repo command text bad
 
@@ -684,6 +754,7 @@ all_cases() {
     link_cases
     shallow_case
     comment_case
+    revert_case
 
     # --- Write, check and assemble -------------------------------------------
     repo="$tmp/work"

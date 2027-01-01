@@ -40,6 +40,15 @@
 # scripts/changelog_fragments.sh check and assemble.
 # docs/changelog.d/README.md describes these steps.
 #
+# list and write warn if a commit of the range reverts another one whose entry
+# is gathered. The entry stays and the exit status does not change: the change
+# may have been applied again, so a person decides. A revert is a line "This
+# reverts commit ID" of git, with the full id, or a whole line "Reverts
+# FROM..TO", which may end in a note in parentheses and a full stop. FROM and TO
+# are ids of 7 digits or more, and the reverted commits are those of
+# "git log FROM..TO". A range that cannot be resolved or holds no commit is
+# named in a warning. Lines in a code block are not read.
+#
 # A title or text that occurs twice is reported, and write still writes every
 # entry. Entries are compared bullet by bullet. There are two kinds of report:
 #
@@ -53,9 +62,10 @@
 # docs/changelog.d/README.md says more.
 #
 # A faulty block, for example one without a bullet, is printed with its commit,
-# and write writes nothing. Leave that commit out with two runs, first
-# <from>..<commit>^ and then <commit>..<to>, and write its fragment by hand.
-# The second run continues the numbers of the first.
+# and write writes nothing. Run write on each part of the range between the
+# faulty commits, for one such commit <from>..<commit>^ and then <commit>..<to>,
+# and write the fragment of each faulty commit by hand. A later run continues
+# the numbers of the earlier ones.
 #
 # Exit status: 0 success (also with missing entries or repeated titles), 1 a
 # fault or a failure, 2 wrong usage. Faults and notes go to standard error.
@@ -143,7 +153,7 @@ messages() {
 # numbers from FIRST on, and prints their text in the same order.
 # shellcheck disable=SC2016  # the $ belong to awk
 gather() {
-    messages | CC_MODE="$1" CC_OUT="${2:-}" CC_FIRST="${3:-1}" CC_RANGE="$range" awk '
+    messages | CC_MODE="$1" CC_OUT="${2:-}" CC_FIRST="${3:-1}" CC_RANGE="$range" CC_ROOT="$root" awk '
     function tell(message) { print message | "cat 1>&2" }
     function fault(message) { tell("commit " id ": " message); faults++ }
 
@@ -356,6 +366,48 @@ gather() {
         used[t] = same_text[text] = same_words[flat] = id
     }
 
+    # gathered: the commits with an entry, by their full ids.
+    function reverted(target) {
+        if (target in gathered)
+            tell("commit " id ": warning: reverts commit " gathered[target] ", whose entry is still gathered")
+    }
+
+    # Reverts every commit of range, which is FROM..TO in hexadecimal ids only,
+    # so it is safe to pass to the shell. The shell expands CC_ROOT itself.
+    function reverted_range(range,    command, text, i, n, targets, resolved) {
+        command = "git -C \"$CC_ROOT\" rev-list --reverse --topo-order " range " -- 2> /dev/null && echo end"
+        while ((command | getline text) > 0) {
+            if (text == "end") resolved = 1
+            else targets[++n] = text
+        }
+        close(command)
+        if (!resolved)
+            tell("commit " id ": warning: reverts the range " shown(range) ", which cannot be resolved")
+        else if (!n)
+            tell("commit " id ": warning: reverts the range " shown(range) ", which holds no commit")
+        else
+            for (i = 1; i <= n; i++) reverted(targets[i])
+    }
+
+    # The same rules as in changelog_entries.sh.
+    function revert_line(s,    dots) {
+        sub(/[ \t]+$/, "", s)
+        if (s ~ /^This reverts commit [0-9a-f]+/) {
+            sub(/^This reverts commit /, "", s)
+            sub(/[^0-9a-f].*/, "", s)
+            reverted(s)
+        }
+        # The whole line, so that a sentence with the word is not one.
+        if (s ~ /^Reverts [0-9a-f]+\.\.[0-9a-f]+( \([^()]*\))?\.?$/) {
+            sub(/^Reverts /, "", s)
+            sub(/ .*/, "", s)
+            sub(/\.$/, "", s)
+            # Shorter runs of hex digits can be words, as in "added..faded".
+            dots = index(s, "..")
+            if (dots > 7 && length(s) - dots - 1 >= 7) reverted_range(s)
+        }
+    }
+
     function end_message(    i, j, k, s, mark, wide, tail, known, in_block, bullets, gap, first, base, shift, file, text, prose) {
         if (id == "") return
         while (n > 0 && blank(line[n])) n--
@@ -388,6 +440,10 @@ gather() {
             code[i] = 1
             while (i < j) code[++i] = 2
         }
+
+        if (ENVIRON["CC_MODE"] != "missing")
+            for (i = 1; i <= n; i++)
+                if (!(i in code)) revert_line(line[i])
 
         # The trailers at the end also include unknown names beside known ones.
         known = 0
@@ -469,6 +525,7 @@ gather() {
                 unfiled++
             }
         } else if (entries) {
+            gathered[full] = id
             if (marked && !has_breaking) {
                 tell("commit " id ": warning: marked as breaking, but it has no \"Changelog (breaking):\" block; no entry of it is under Breaking changes: " shown(subject))
                 unfiled++
@@ -513,7 +570,7 @@ gather() {
     }
 
     # The commit messages.
-    /^[0-9a-f]/ { end_message(); id = substr($0, 1, 12); n = 0; commits++; next }
+    /^[0-9a-f]/ { end_message(); full = $0; id = substr($0, 1, 12); n = 0; commits++; next }
     { line[++n] = substr($0, 2) }
 
     END {
