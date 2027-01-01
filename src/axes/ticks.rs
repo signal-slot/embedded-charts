@@ -21,6 +21,8 @@ pub struct LinearTickGenerator {
 
 impl LinearTickGenerator {
     /// Create a new linear tick generator
+    ///
+    /// `preferred_count` is clamped to 2..=20.
     pub fn new(preferred_count: usize) -> Self {
         Self {
             preferred_count: preferred_count.clamp(2, 20),
@@ -32,7 +34,7 @@ impl LinearTickGenerator {
     /// Enable minor ticks with the specified ratio
     ///
     /// # Arguments
-    /// * `ratio` - Number of minor ticks between major ticks
+    /// * `ratio` - Number of minor ticks between major ticks, clamped to 1..=10
     pub fn with_minor_ticks(mut self, ratio: usize) -> Self {
         self.include_minor_ticks = true;
         self.minor_tick_ratio = ratio.clamp(1, 10);
@@ -243,7 +245,7 @@ fn tick_at<T: AxisValue>(min: T, number: i32, step: f32, inverse: Option<f32>) -
             number,
         ))
     } else {
-        // From 2^24 on, f32 holds only the multiples of 256 of all numbers
+        // From 2^24 on, f32 skips numbers, but holds every multiple of 256
         let wanted = if number.unsigned_abs() < EXACT_NUMBERS {
             tick_value(number as f32, step, inverse)
         } else {
@@ -260,9 +262,10 @@ fn tick_at<T: AxisValue>(min: T, number: i32, step: f32, inverse: Option<f32>) -
 /// `index * step`, without adding up rounding errors. `inverse` is the
 /// [`whole_inverse`] of `step`.
 ///
-/// A nice step below 1 is one over an integer (0.5, 0.2, 0.1, 0.05, ...), so
-/// the division gives the `f32` nearest to the decimal value: tick 3 of step
-/// 0.1 is `0.3`, and the last tick is not lost to a sum just above `max`.
+/// A nice step below 1 is one over an integer (0.5, 0.2, 0.1, 0.05, ...). Down
+/// to a step of 1e-10, `f32` holds that integer exactly, so the division gives
+/// the `f32` nearest to the decimal value: tick 3 of step 0.1 is `0.3`, and the
+/// last tick is not lost to a sum just above `max`.
 fn tick_value(index: f32, step: f32, inverse: Option<f32>) -> f32 {
     match inverse {
         Some(inverse) => index / inverse,
@@ -497,6 +500,9 @@ impl<T: Copy> CustomTickGenerator<T> {
     }
 
     /// Add a major tick at the specified value with a label
+    ///
+    /// The generator holds 32 ticks, major and minor together; further ones are
+    /// ignored. A label longer than 16 bytes is dropped, not shortened.
     pub fn add_major_tick(mut self, value: T, label: &str) -> Self {
         if self.ticks.len() < 32 {
             let _ = self.ticks.push(Tick::major(value, label));
@@ -505,6 +511,9 @@ impl<T: Copy> CustomTickGenerator<T> {
     }
 
     /// Add a minor tick at the specified value
+    ///
+    /// The generator holds 32 ticks, major and minor together; further ones are
+    /// ignored.
     pub fn add_minor_tick(mut self, value: T) -> Self {
         if self.ticks.len() < 32 {
             let _ = self.ticks.push(Tick::minor(value));
@@ -547,6 +556,15 @@ impl<T: Copy> Default for CustomTickGenerator<T> {
 }
 
 /// Logarithmic tick generator for logarithmic scales
+///
+/// The ticks are the whole powers of the base inside the limits, all of them
+/// major. A limit that misses a power only by a rounding error is that tick. If
+/// there are more powers than `max_ticks`, or than 32, only those whose
+/// exponent is a multiple of 2, 3, ... are returned, evenly over the whole
+/// range.
+///
+/// There are no ticks if `min` is not positive and finite, if `max` is below
+/// `min` or NaN, if `max_ticks` is 0, or if no power lies inside the limits.
 #[derive(Debug, Clone)]
 pub struct LogTickGenerator {
     /// Base of the logarithm (typically 10)
@@ -565,6 +583,8 @@ impl LogTickGenerator {
     }
 
     /// Create a logarithmic tick generator with a custom base
+    ///
+    /// A base below 2, or NaN, is replaced by 2.
     pub fn with_base(base: f32) -> Self {
         Self {
             base: base.max(2.0),
@@ -572,7 +592,8 @@ impl LogTickGenerator {
         }
     }
 
-    /// Enable minor ticks
+    /// Request minor ticks. This has no effect yet: only powers of the base are
+    /// generated.
     pub fn with_minor_ticks(mut self) -> Self {
         self.include_minor_ticks = true;
         self
