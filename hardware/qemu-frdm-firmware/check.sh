@@ -14,19 +14,23 @@
 #   check.sh --compare LOG [EXPECTED]    compare a saved log only
 #
 # Environment: LOG=<file> saves the emulator's output, QEMU=<program> replaces
-# qemu-system-arm, QEMU_TIMEOUT=<seconds> (default 60).
+# qemu-system-arm, QEMU_TIMEOUT=<seconds> (a whole number above 0, default 60).
+# A CARGO_TARGET_DIR, relative to the caller, gets one subdirectory per
+# checkout. CARGO_PROFILE_* and rustflags from the caller are not used. The
+# emulator's output is limited to 1 MiB.
 #
 # Exit status: 0 everything matches; 1 a wrong value, a missing or extra run or
 # answer, a switch without effect, a stack= value missing or over the limit, an
-# unexpected ERR, PANIC, HARDFAULT, a timeout, or a build or QEMU failure; 2 a
-# tool is missing, or wrong usage.
+# unexpected ERR, PANIC, HARDFAULT, a timeout, too much output, or a build or
+# QEMU failure; 2 a tool is missing, QEMU is older than 6.0, or wrong usage.
+# 129, 130 or 143 if stopped by SIGHUP, SIGINT or SIGTERM.
 #
-# Needs: cargo, the Rust target thumbv8m.main-none-eabi, qemu-system-arm,
-# timeout, python3 3.11 or later. --compare needs only cargo, for the host
-# reference.
+# Needs: cargo, the Rust target thumbv8m.main-none-eabi, qemu-system-arm 6.0 or
+# later, timeout, python3 3.11 or later. --compare needs only cargo, for the
+# host reference.
 set -euo pipefail
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 target=thumbv8m.main-none-eabi
 # `run 25` in rtt-target/src/lib.rs.
 runs=25
@@ -198,6 +202,7 @@ reference() {
     local -a words
     read -r -a words <<<"$1"
     (cd "$here/.." && cargo run -q --locked --manifest-path chart-bench/Cargo.toml \
+        --target-dir "${CARGO_TARGET_DIR:-chart-bench/target}" \
         --example reference -- frdm-mcxa153 "${words[@]}")
 }
 
@@ -369,6 +374,26 @@ compare_all() {
     return "$status"
 }
 
+# In a shared target directory, another checkout can replace the ELF or the host
+# reference before it is run. So each checkout gets its own directory there. A
+# relative CARGO_TARGET_DIR is relative to the caller.
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    command -v cksum >/dev/null || missing cksum
+    case $CARGO_TARGET_DIR in /*) ;; *) CARGO_TARGET_DIR=$PWD/$CARGO_TARGET_DIR ;; esac
+    checkout=$(printf %s "$here" | cksum)
+    export CARGO_TARGET_DIR=$CARGO_TARGET_DIR/qemu-frdm-${checkout%% *}
+fi
+# Newer cargo can keep intermediate files elsewhere, shared between checkouts.
+export CARGO_BUILD_BUILD_DIR=${CARGO_TARGET_DIR:-$here/target}
+# The caller's profile settings must not change what is built.
+for var in "${!CARGO_PROFILE_@}"; do unset "$var"; done
+export CARGO_INCREMENTAL=0
+
+# A signal must end the run with a failure, also while a child handles it.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 if [ "$#" -gt 0 ]; then
     if [ "$1" != --compare ] || [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
         usage
@@ -382,10 +407,27 @@ fi
 
 qemu=${QEMU:-qemu-system-arm}
 qemu_timeout=${QEMU_TIMEOUT:-60}
+# Bytes; `ulimit -f` below counts KiB.
+log_limit=$((1024 * 1024))
+
+# 0 would switch the limit off.
+if ! [[ $qemu_timeout =~ ^0*[1-9][0-9]*$ ]]; then
+    echo "check.sh: QEMU_TIMEOUT must be a whole number of seconds above 0" >&2
+    exit 2
+fi
 
 for tool in cargo rustc timeout "$qemu"; do
     command -v "$tool" >/dev/null || missing "$tool"
 done
+
+# Before 6.0, QEMU does not take the firmware's accesses to the DWT registers:
+# it hard-faults at its start. An unreadable version is left to the run.
+qemu_version=$(timeout -k 5 5 "$qemu" --version 2>/dev/null </dev/null) || qemu_version=
+if [[ $qemu_version =~ ^QEMU\ emulator\ version\ (([0-9]+)\.[0-9.]+) ]] &&
+    [ "${BASH_REMATCH[2]}" -lt 6 ]; then
+    echo "check.sh: $qemu is QEMU ${BASH_REMATCH[1]}, 6.0 or later is needed" >&2
+    exit 2
+fi
 
 echo "== build settings, compared with ../frdm-mcxa153"
 "$here/settings-check.sh"
@@ -400,8 +442,16 @@ libdir=$(rustc --print target-libdir --target "$target") || fail "rustc failed"
 compgen -G "$libdir/libcore-*.rlib" >/dev/null ||
     missing "Rust target $target (rustup target add $target)"
 
-# These would replace the crate's rustflags (-inline-threshold=75).
-unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_THUMBV8M_MAIN_NONE_EABI_RUSTFLAGS
+# The build gets the rustflags of .cargo/config.toml and no others:
+# CARGO_ENCODED_RUSTFLAGS replaces every other variable and config file,
+# including a parent directory's and the user's.
+rustflags=$(python3 -I -c '
+import sys, tomllib
+with open(".cargo/config.toml", "rb") as file:
+    flags = tomllib.load(file)["target"][sys.argv[1]]["rustflags"]
+print("\x1f".join(flags), end="")
+' "$target") || fail "cannot read the rustflags of .cargo/config.toml"
+export CARGO_ENCODED_RUSTFLAGS=$rustflags
 
 echo "== build (release, $target)"
 target_dir=${CARGO_TARGET_DIR:-target}
@@ -409,17 +459,42 @@ cargo build --quiet --release --locked --target "$target" --target-dir "$target_
     fail "build failed"
 elf=$target_dir/$target/release/frdm-mcxa153-measure
 
+tmp_log=
+# Stops the emulator, if it still runs, and removes the temporary log.
+# shellcheck disable=SC2317 # called by the EXIT trap
+cleanup() {
+    local pid
+    for pid in $(jobs -p); do
+        kill "$pid" 2>/dev/null || true
+    done
+    wait
+    [ -z "$tmp_log" ] || rm -f "$tmp_log"
+}
+trap cleanup EXIT
 if [ -z "$log" ]; then
-    log=$(mktemp)
-    trap 'rm -f "$log"' EXIT
+    tmp_log=$(mktemp)
+    log=$tmp_log
 fi
 
 echo "== QEMU mps2-an505, cortex-m33, FPU and DSP off"
 rc=0
-timeout -k 5 "$qemu_timeout" "$qemu" -machine mps2-an505 -cpu cortex-m33 \
-    -global iotkit.CPU0_FPU=off -global iotkit.CPU0_DSP=off \
-    -nographic -semihosting-config enable=on,target=native -icount shift=6 \
-    -kernel "$elf" </dev/null >"$log" 2>&1 || rc=$?
+# In the background, so that a signal interrupts `wait` and cleanup stops it.
+# ulimit: firmware that prints without end would otherwise fill the disk. With
+# SIGXFSZ ignored, writes past the limit fail instead of dumping core.
+(
+    trap '' XFSZ
+    ulimit -f $((log_limit / 1024))
+    exec timeout -k 5 "$qemu_timeout" "$qemu" -machine mps2-an505 -cpu cortex-m33 \
+        -global iotkit.CPU0_FPU=off -global iotkit.CPU0_DSP=off \
+        -nographic -semihosting-config enable=on,target=native -icount shift=6 \
+        -kernel "$elf" </dev/null >"$log" 2>&1
+) &
+wait "$!" || rc=$?
+# Not compared: going through that much output takes far longer than the run.
+if [ -f "$log" ] && [ "$(wc -c <"$log")" -ge "$log_limit" ]; then
+    head -n 20 "$log"
+    fail "the emulator printed 1 MiB or more"
+fi
 cat "$log"
 
 status=0
