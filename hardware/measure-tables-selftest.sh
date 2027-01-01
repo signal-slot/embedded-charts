@@ -128,6 +128,15 @@ sed 's/^ERR draw failed i=0$/READY board=m5stack-core-basic backend=floating-poi
 grep -v '^RUN scn=\|^END n=[1-9]' "$m5fail" >"$tmp/m5only.log"
 # Other ERR lines outside a block.
 sed 's/^ERR draw failed$/ERR bad value\nEND\nERR bad count/' "$frdmfail" >"$tmp/otherr.log"
+# The firmware stops when no block is open.
+{ cat "$frdm"; echo PANIC; } >"$tmp/panicend.log"
+{ cat "$m5"; echo 'PANIC src/main.rs:1'; } >"$tmp/m5panicend.log"
+{ cat "$frdm"; echo 'HARDFAULT pc=00000000 lr=00000000 cfsr=00000000 bfar=00000000 frame=00000000'; } >"$tmp/faultend.log"
+{ echo PANIC; cat "$frdm"; } >"$tmp/panicfirst.log"
+# READY lines of the wrong board: instead of the right ones, or as well.
+sed 's/^READY .*/READY board=m5stack-core-basic backend=floating-point/' "$frdm" >"$tmp/frdmasm5.log"
+sed 's/^READY .*/READY frdm-mcxa153/' "$m5" >"$tmp/m5asfrdm.log"
+{ cat "$frdm"; echo 'READY board=m5stack-core-basic backend=floating-point'; } >"$tmp/readyend.log"
 
 # NUL bytes (serial noise), before the last RUN line of the line block and
 # inside its lit=371, which is the value the table prints.
@@ -346,7 +355,7 @@ for a in "${awks[@]}"; do
 
     # --------------------------------------------------------------------- M5
     run "M5" 0 "${t[@]}" "$m5"
-    has "table head" '| Board | Scenario | Switch | Value | N | Median us | Min us | Spread | fnv | Camera label confirmed |'
+    has "table head" '| Board | Scenario | Switch | Value | N | Median us | Min us | Spread | fnv | Label read on the panel |'
     has "tft row" '| M5Stack Core Basic | k_line | renderer | tft | 24 | 4111.5 | 4100 | 23 | aaaa0000 |  |'
     has "shape row" '| M5Stack Core Basic | k_rect | platform (renderer none) | math | 24 | 8011.5 | 8000 | 23 | bbbb0000 |  |'
     has "keep, ESP32" '- keep: M5Stack k_sqrt ESP32Platform vs math: gain 49.43%'
@@ -617,6 +626,22 @@ for a in "${awks[@]}"; do
     has "the repaired one decides" '| FRDM-MCXA153 | k_sqrt | sqrt | off | 20 | 2000 |'
     run "refused rerun repaired" 0 "${t[@]}" "$tmp/p-cleared.log"
     has "the refusal stays in the notes" 'the lit value changes within the block (0, 9)'
+
+    # ----------------------------------------------- a fault outside a block
+    run "PANIC after all blocks" 1 "${t[@]}" "$tmp/panicend.log"
+    has "PANIC after all blocks: warning" '- WARNING: the firmware panicked at '
+    run "M5 PANIC after all blocks" 1 "${t[@]}" "$tmp/m5panicend.log"
+    run "HARDFAULT after all blocks" 1 "${t[@]}" "$tmp/faultend.log"
+    has "HARDFAULT after all blocks: warning" '- WARNING: the firmware hit a hard fault at '
+    run "PANIC before all blocks" 1 "${t[@]}" "$tmp/panicfirst.log"
+
+    # ------------------------------------------------- READY of another board
+    run "FRDM blocks after an M5 READY" 1 "${t[@]}" "$tmp/frdmasm5.log"
+    has "FRDM blocks after an M5 READY: reason" 'the READY line before it is of another board'
+    run "M5 blocks after an FRDM READY" 1 "${t[@]}" "$tmp/m5asfrdm.log"
+    has "M5 blocks after an FRDM READY: reason" 'the READY line before it is of another board'
+    run "READY of a board without RUN lines" 1 "${t[@]}" "$tmp/readyend.log"
+    has "READY of a board without RUN lines: warning" 'but no RUN scn= line of that board'
 
     # Every awk prints the same report.
     "${t[@]}" "$frdm" "$m5" >"$tmp/this"
