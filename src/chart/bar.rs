@@ -284,8 +284,7 @@ pub enum BarWidth {
     /// number of data points, and the bars follow each other `spacing` pixels
     /// apart. They may leave space unused, or not all fit: a bar that crosses
     /// the end of the draw area is cut off there, and bars that start past it
-    /// are not drawn. `draw` reports no error for this. (A border 2 pixels or
-    /// more wide can still show at that end for a bar that is not drawn.)
+    /// are not drawn, nor is their border. `draw` reports no error for this.
     ///
     /// # Examples
     ///
@@ -321,9 +320,8 @@ pub enum BarWidth {
     /// Each bar is `(available size - total spacing) / number of bars` pixels
     /// wide, rounded down, but at least 5 pixels. When that minimum applies,
     /// not all bars may fit: a bar that crosses the end of the draw area is cut
-    /// off there, and bars that start past it are not drawn. `draw` reports no
-    /// error for this. (A border 2 pixels or more wide can still show at that
-    /// end for a bar that is not drawn.)
+    /// off there, and bars that start past it are not drawn, nor is their border.
+    /// `draw` reports no error for this.
     ///
     /// # Examples
     ///
@@ -540,8 +538,19 @@ where
         let below = Self::pixels_below_zero(lowest, highest, length);
         let above = length - below;
 
+        let extent = match self.orientation {
+            BarOrientation::Vertical => area_right - area_left,
+            BarOrientation::Horizontal => area_bottom - area_top,
+        };
         let mut current_pos: i64 = offset as i64;
         for (index, point) in data.iter().enumerate() {
+            // A slot that begins at or past the end of the draw area has no
+            // place in it, and neither do the ones after it. Its bar would be
+            // clipped to nothing, but a border would still be stroked there.
+            if current_pos - offset as i64 >= extent {
+                break;
+            }
+
             // A bar whose value is not finite (NaN, ±inf) has no length and is
             // skipped.
             let y = point.y();
@@ -574,8 +583,7 @@ where
                 ),
             };
 
-            // Clip to the draw area: a bar past the area collapses to a
-            // zero-sized rectangle and draws nothing.
+            // Clip to the draw area: a bar that crosses its end is cut off.
             let left = left.clamp(area_left, area_right);
             let right = right.clamp(area_left, area_right);
             let top = top.clamp(area_top, area_bottom);
