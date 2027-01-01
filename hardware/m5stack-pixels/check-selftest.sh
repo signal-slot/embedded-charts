@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests the compare command with synthetic traces made from the host picture.
+# Tests the compare command with synthetic traces made from the host picture,
+# and check.sh with stand-ins for cargo and the boot script.
 # Needs cargo only: no esp toolchain, no QEMU, no board.
 #
 #   hardware/m5stack-pixels/check-selftest.sh
@@ -16,7 +17,18 @@ case $target_dir in /*) ;; *) target_dir=$here/$target_dir ;; esac
 tool=$target_dir/release/m5stack-pixels
 
 tmp=$(mktemp -d "${TMPDIR:-$target_dir}/m5-pixels-selftest.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+# shellcheck disable=SC2317,SC2329 # called by the EXIT trap
+cleanup() {
+    local pid
+    for pid in $(jobs -p); do
+        kill -KILL -- "-$pid" 2>/dev/null || true
+    done
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 failed=0
 
@@ -88,6 +100,148 @@ echo "not a trace" >"$tmp/unknown.trace"
 expect "unknown trace" 2 'unknown trace' compare "$tmp/unknown.trace"
 expect "no trace file" 2 'No such file' compare "$tmp/none.trace"
 expect "wrong arguments" 2 '^usage: ' compare
+
+# check.sh, copied into two scratch checkouts. The stand-in for cargo makes a
+# "comparison tool" that names its checkout; STUB_TRIPLE acts like `build.target`
+# in a cargo config, STUB_HANG like a long build.
+mkdir "$tmp/bin"
+cat >"$tmp/bin/cargo" <<'SH'
+#!/usr/bin/env bash
+dir=${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}
+json=
+while [ $# -gt 0 ]; do
+    case $1 in
+    --target-dir) dir=$2 ;;
+    --message-format=json*) json=1 ;;
+    esac
+    shift
+done
+if [ -n "${STUB_HANG:-}" ]; then
+    sleep 60 &
+    echo $! >"$STUB_PID"
+    wait
+fi
+dir=$dir${STUB_TRIPLE:+/$STUB_TRIPLE}/release
+mkdir -p "$dir"
+printf '#!/bin/sh\necho "tool of %s"\n' "$PWD" >"$dir/m5stack-pixels"
+chmod +x "$dir/m5stack-pixels"
+[ -z "$json" ] || printf '{"executable":"%s/m5stack-pixels"}\n' "$(cd "$dir" && pwd)"
+SH
+chmod +x "$tmp/bin/cargo"
+root=$(cd "$tmp" && pwd -P)
+for c in a b; do
+    mkdir -p "$root/$c/m5stack-pixels"
+    cp "$here/check.sh" "$root/$c/m5stack-pixels/"
+    echo 'exit 0' >"$root/$c/m5stack-boot-check.sh"
+done
+a=$root/a/m5stack-pixels
+mkdir "$tmp/scratch"
+
+# script <case> <exit code> <extended regex> [VARIABLE=VALUE...]: runs checkout
+# a's check.sh from $root.
+script() {
+    local name=$1 want=$2 pattern=$3 got=0 out
+    shift 3
+    out=$(cd "$root" && env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR -u PIXEL_TRACE \
+        PATH="$tmp/bin:$PATH" TMPDIR="$tmp/scratch" "$@" bash "$a/check.sh" 2>&1) || got=$?
+    if [ "$got" = "$want" ] && grep -qE -- "$pattern" <<<"$out"; then
+        echo "ok: $name"
+    else
+        printf 'FAIL: %s: exit %s (want %s), want a line matching %s in:\n%s\n' \
+            "$name" "$got" "$want" "$pattern" "$out" >&2
+        failed=1
+    fi
+}
+
+# While a boots, b builds its tool in the same target directory.
+cat >"$root/a/m5stack-boot-check.sh" <<SH
+PIXEL_TRACE= bash "$root/b/m5stack-pixels/check.sh" >/dev/null
+SH
+script "shared CARGO_TARGET_DIR" 0 "^tool of $a\$" CARGO_TARGET_DIR="$root/shared"
+echo 'exit 0' >"$root/a/m5stack-boot-check.sh"
+
+# A tool left in the crate's target directory must not stand in for the new one.
+stale() {
+    mkdir -p "$a/target/release"
+    printf '#!/bin/sh\necho stale tool\n' >"$a/target/release/m5stack-pixels"
+    chmod +x "$a/target/release/m5stack-pixels"
+}
+stale
+script "CARGO_BUILD_TARGET_DIR" 0 "^tool of $a\$" CARGO_BUILD_TARGET_DIR="$root/other"
+stale
+script "build.target in a cargo config" 0 "^tool of $a\$" STUB_TRIPLE=some-triple
+
+# The boot script gets the same directory, from the caller's relative one.
+# shellcheck disable=SC2016 # for the stand-in to expand
+echo 'echo "boot target $CARGO_TARGET_DIR"' >"$root/a/m5stack-boot-check.sh"
+script "relative CARGO_TARGET_DIR" 0 "^boot target $root/rel/m5-pixels-[0-9]+\$" CARGO_TARGET_DIR=rel
+
+# QEMU reads `%d` in the name as its process number, so it would write elsewhere
+# and the old file would be compared.
+echo old >"$tmp/old%d.trace"
+echo 'exit 0' >"$root/a/m5stack-boot-check.sh"
+script "PIXEL_TRACE with %" 2 "must not contain '%'" PIXEL_TRACE="$tmp/old%d.trace"
+
+# Signals to check.sh alone: it ends at once, after the boot has cleaned up.
+# The stand-in boot keeps a scratch directory and an "emulator".
+cat >"$root/a/m5stack-boot-check.sh" <<'SH'
+set -eu
+dir=$(mktemp -d "$TMPDIR/boot.XXXXXX")
+sleep 60 &
+emulator=$!
+trap 'kill "$emulator" 2>/dev/null || true; wait "$emulator" || true; rm -rf "$dir"' EXIT
+trap 'exit 143' TERM
+echo "$emulator" >"$STUB_PID"
+wait "$emulator"
+SH
+
+# signal <case> <signal> <exit code> [VARIABLE=VALUE...]
+signal() {
+    local name=$1 sig=$2 want=$3 got=0 pid i bad=
+    shift 3
+    rm -f "$tmp/stub.pid"
+    # Job control, so that SIGINT is not ignored in the background.
+    set -m
+    (cd "$root" && exec env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR -u PIXEL_TRACE \
+        PATH="$tmp/bin:$PATH" TMPDIR="$tmp/scratch" STUB_PID="$tmp/stub.pid" "$@" \
+        bash "$a/check.sh" >/dev/null 2>&1) &
+    pid=$!
+    set +m
+    for ((i = 0; i < 100; i++)); do
+        [ ! -s "$tmp/stub.pid" ] || break
+        sleep 0.1
+    done
+    kill -s "$sig" "$pid" 2>/dev/null || true
+    for ((i = 0; i < 100; i++)); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        bad="still runs after 10 s"
+        kill -KILL -- "-$pid"
+    fi
+    wait "$pid" || got=$?
+    [ -n "$bad" ] || [ "$got" = "$want" ] || bad="exit $got, want $want"
+    if [ ! -s "$tmp/stub.pid" ]; then
+        bad="the stand-in did not start"
+    elif kill -0 "$(cat "$tmp/stub.pid")" 2>/dev/null; then
+        bad="${bad:-the emulator still runs}"
+        kill "$(cat "$tmp/stub.pid")"
+    fi
+    [ -z "$(ls -A "$tmp/scratch")" ] || bad="${bad:-left behind: $(ls -A "$tmp/scratch")}"
+    rm -rf "${tmp:?}/scratch"/*
+    if [ -z "$bad" ]; then
+        echo "ok: $name"
+    else
+        echo "FAIL: $name: $bad" >&2
+        failed=1
+    fi
+}
+
+signal "SIGHUP during the boot" HUP 129
+signal "SIGINT during the boot" INT 130
+signal "SIGTERM during the boot" TERM 143
+signal "SIGTERM during the build" TERM 143 STUB_HANG=1
 
 [ "$failed" = 0 ] || exit 1
 echo "OK: all cases"
