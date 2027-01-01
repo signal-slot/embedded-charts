@@ -58,7 +58,7 @@ A production-ready, high-performance chart library for embedded systems and reso
         <br><b>Gauge Charts</b><br><sub>Semicircle/full circle, threshold zones, line or arrow needle</sub>
       </td>
       <td align="center">
-        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/scatter_chart_demo_-_auto-cycling_between_basic_and_clustered_modes.gif" width="280" alt="Scatter Chart"/>
+        <img src="https://raw.githubusercontent.com/signal-slot/embedded-charts/main/docs/assets/scatter_chart_demo.gif" width="280" alt="Scatter Chart"/>
         <br><b>Scatter Charts</b><br><sub>Bubble charts, collision handling</sub>
       </td>
     </tr>

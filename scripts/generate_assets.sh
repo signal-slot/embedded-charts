@@ -47,7 +47,7 @@ rows=(
     "donut_chart_examples_-_storage_usage.png|donut_chart|std,capture,pie|window|8|donut_chart_examples_-_storage_usage.png"
     "temperature_over_time_-_smooth_curve.png|smooth_curve_demo|std,capture,line|window|8|temperature_over_time_-_smooth_curve.png"
     "basic_gauge_chart.png|gauge_chart|std,capture,gauge|window|8|basic_gauge_chart.png"
-    "scatter_chart_demo_-_auto-cycling_between_basic_and_clustered_modes.gif|scatter_chart|std,capture,scatter|window|12|scatter_chart_demo_-_auto-cycling_between_basic_and_clustered_modes.gif"
+    "scatter_chart_demo.gif|scatter_chart|std,capture,scatter|window|12|scatter_chart_demo_-_auto-cycling_between_basic_and_clustered_modes.gif"
     "production_ready_demo_-_auto_redraw.gif|production_ready_demo|std,capture,line|window|30|production_ready_demo_-_auto_redraw.gif"
     "system_dashboard.gif|multi_series_dashboard|std,capture,line,bar,animations|window|8|system_dashboard.gif"
     "iot_sensor_dashboard.gif|real_time_dashboard|std,capture,line,gauge,animations|window|12|iot_sensor_dashboard.gif"
