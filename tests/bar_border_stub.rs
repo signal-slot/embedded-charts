@@ -131,10 +131,10 @@ fn slot_past_the_end(o: BarOrientation) {
     assert_bars(o, BarWidth::Fixed(20), 5, 40, 12, &[(0, 20), (25, 15)]);
 }
 
-/// Auto bars are at least 5 wide: twelve do not fit in 20.
+/// Auto bars are at least 1 wide: twelve, 5 apart, do not fit in 20.
 fn auto_slots_past_the_end(o: BarOrientation) {
-    let slots = [(0, 5), (5, 5), (10, 5), (15, 5)];
-    assert_bars(o, BarWidth::Auto, 0, 20, 12, &slots);
+    let slots = [(0, 1), (6, 1), (12, 1), (18, 1)];
+    assert_bars(o, BarWidth::Auto, 5, 20, 12, &slots);
 }
 
 /// A percentage with no whole pixel per slot: 1 pixel bars, every 5th pixel.

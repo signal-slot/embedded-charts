@@ -84,8 +84,8 @@ curve.draw(&data, curve.config(), view, &mut display)?;
 ### Bar
 
 The bar chart builder has no margins setter, so pass `draw` a config of your
-own. `BarWidth::Auto`, the default, is at least 5 px wide: with 12 values, bars
-go missing below 128 px of width **(not in the test)**.
+own. `BarWidth::Auto`, the default, is at least 1 px wide: bars go missing only
+when there is no room for 1 px each and the spacing between them.
 
 ```rust
 let chart = BarChart::<Rgb565>::builder()
