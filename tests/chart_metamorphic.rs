@@ -1060,7 +1060,6 @@ mod zero_margins {
         }
 
         #[test]
-        #[ignore = "line chart strokes wider than one pixel are not clipped to the viewport (ROBUSTNESS R2)"]
         fn containment_of_wide_lines() {
             const CASES: &[Case] = &[Case {
                 name: "line, width 3",
@@ -1070,7 +1069,6 @@ mod zero_margins {
         }
 
         #[test]
-        #[ignore = "line chart markers are not clipped to the viewport (ROBUSTNESS R2)"]
         fn containment_of_markers() {
             const CASES: &[Case] = &[
                 Case {
@@ -1091,7 +1089,6 @@ mod zero_margins {
 
     #[cfg(feature = "scatter")]
     #[test]
-    #[ignore = "scatter markers are not clipped to the viewport (ROBUSTNESS R2)"]
     fn containment_of_scatter_markers() {
         use embedded_charts::chart::ScatterChart;
         const CASES: &[Case] = &[Case {
@@ -1157,7 +1154,6 @@ mod zero_margins {
 
     #[cfg(feature = "stacked-lines")]
     #[test]
-    #[ignore = "a stacked line outline of width 2 is not clipped to the viewport (ROBUSTNESS R2)"]
     fn containment_of_stacked_lines() {
         use embedded_charts::chart::AnimatedStackedLineChart;
         fn stacked(width: u32, area: Rectangle, factor: f32, target: &mut Recorder) -> bool {

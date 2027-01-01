@@ -251,7 +251,6 @@ mod line {
 
     /// `set_style` does not clamp the width.
     #[test]
-    #[ignore = "known: a wide stroke is not clipped to the viewport (line.rs draw_polyline)"]
     fn thick_line_wider_than_the_margin() {
         let mut chart = base().build().unwrap();
         chart.set_config(config(10));
@@ -264,7 +263,6 @@ mod line {
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (line.rs draw_marker)"]
     fn large_circle_markers() {
         check(
             VIEW,
@@ -274,7 +272,6 @@ mod line {
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (line.rs draw_marker)"]
     fn large_square_markers() {
         check(
             VIEW,
@@ -284,7 +281,6 @@ mod line {
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (line.rs draw_marker)"]
     fn large_diamond_markers() {
         check(
             VIEW,
@@ -294,7 +290,6 @@ mod line {
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (line.rs draw_marker)"]
     fn large_triangle_markers() {
         check(
             VIEW,
@@ -314,7 +309,6 @@ mod line {
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (line.rs draw_marker)"]
     fn zero_margins_markers() {
         check(VIEW, 0, base().with_markers(marker(MarkerShape::Circle, 8)));
     }
@@ -370,19 +364,16 @@ mod line {
     }
 
     #[test]
-    #[ignore = "known: axis labels or ticks reach past the viewport (axes/linear.rs draw_ticks_and_labels)"]
     fn axes_in_default_margins() {
         check(VIEW, 10, with_axes(FULL, true));
     }
 
     #[test]
-    #[ignore = "known: axis labels or ticks reach past the viewport (axes/linear.rs draw_ticks_and_labels)"]
     fn axes_in_zero_margins() {
         check(VIEW, 0, with_axes(FULL, true));
     }
 
     #[test]
-    #[ignore = "known: axis labels or ticks reach past the viewport (axes/linear.rs draw_ticks_and_labels)"]
     fn axes_in_small_viewport() {
         check(SMALL, 10, with_axes(FULL, true));
     }
@@ -395,7 +386,6 @@ mod line {
 
     #[cfg(feature = "anti-aliasing")]
     #[test]
-    #[ignore = "known: the anti-aliased stroke is not clipped (line.rs calls render::aa::draw_aa_polyline_iter)"]
     fn anti_aliased_zero_margins() {
         check(VIEW, 0, base().line_width(3).anti_alias(Rgb565::BLACK));
     }
@@ -777,43 +767,36 @@ mod scatter {
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn large_circle_markers() {
         check(VIEW, 10, base(PointShape::Circle, 30));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn large_square_markers() {
         check(VIEW, 10, base(PointShape::Square, 30));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn large_diamond_markers() {
         check(VIEW, 10, base(PointShape::Diamond, 30));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn large_triangle_markers() {
         check(VIEW, 10, base(PointShape::Triangle, 30));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn large_cross_markers() {
         check(VIEW, 10, base(PointShape::Cross, 30));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn large_x_markers() {
         check(VIEW, 10, base(PointShape::X, 30));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn large_star_markers() {
         check(VIEW, 10, base(PointShape::Star, 30));
     }
@@ -826,7 +809,6 @@ mod scatter {
     }
 
     #[test]
-    #[ignore = "known: the marker border is not clipped (scatter.rs draw_point)"]
     fn border_wider_than_the_margin() {
         check(VIEW, 10, bordered(PointShape::Circle, 8, 31));
     }
@@ -837,49 +819,41 @@ mod scatter {
     }
 
     #[test]
-    #[ignore = "known: connection strokes are not clipped (scatter.rs draw_connection_segment)"]
     fn connections_wider_than_the_margin() {
         check(VIEW, 10, connected(31));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn zero_margins_circle_markers() {
         check(VIEW, 0, base(PointShape::Circle, 8));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn zero_margins_square_markers() {
         check(VIEW, 0, base(PointShape::Square, 8));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn zero_margins_diamond_markers() {
         check(VIEW, 0, base(PointShape::Diamond, 8));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn zero_margins_triangle_markers() {
         check(VIEW, 0, base(PointShape::Triangle, 8));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn zero_margins_cross_markers() {
         check(VIEW, 0, base(PointShape::Cross, 8));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn zero_margins_x_markers() {
         check(VIEW, 0, base(PointShape::X, 8));
     }
 
     #[test]
-    #[ignore = "known: markers on the plot edge are not clipped (scatter.rs draw_point)"]
     fn zero_margins_star_markers() {
         check(VIEW, 0, base(PointShape::Star, 8));
     }
@@ -920,13 +894,11 @@ mod scatter {
     }
 
     #[test]
-    #[ignore = "known: axis labels or ticks reach past the viewport (axes/linear.rs draw_ticks_and_labels)"]
     fn axes_in_default_margins() {
         check(VIEW, 10, with_axes(FULL, true));
     }
 
     #[test]
-    #[ignore = "known: axis labels or ticks reach past the viewport (axes/linear.rs draw_ticks_and_labels)"]
     fn axes_in_zero_margins() {
         // One-pixel points, so that only the axes can leave the viewport.
         check(VIEW, 0, with_axes(FULL, true).point_size(1));
@@ -944,7 +916,6 @@ mod scatter {
 
     #[cfg(feature = "anti-aliasing")]
     #[test]
-    #[ignore = "known: anti-aliased markers are not clipped (scatter.rs draw_circle_anti_aliased)"]
     fn anti_aliased_zero_margins() {
         check(
             VIEW,
@@ -1039,7 +1010,6 @@ mod stacked_line {
     }
 
     #[test]
-    #[ignore = "known: the outline stroke is not clipped (stacked.rs draw_stacked_areas)"]
     fn thick_line_wider_than_the_margin() {
         check(VIEW, 10, 31);
     }
