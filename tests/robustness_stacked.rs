@@ -586,3 +586,68 @@ proptest! {
         check_outline(size, rising, line_width);
     }
 }
+
+/// Ordinary-sized viewports that reach past `i32::MAX`.
+const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+];
+
+/// Stacked bars in viewports reaching past `i32::MAX`, with and without a
+/// background. The stacked charts draw no axes, borders or title.
+#[test]
+fn clipping_target_stacked_bars_past_limit() {
+    let data = clipping_stack();
+    for background_color in [None, Some(Rgb565::BLACK)] {
+        for margins in [Margins::all(0), Margins::all(10)] {
+            let config = ChartConfig {
+                background_color,
+                margins,
+                ..Default::default()
+            };
+            for width in [
+                StackedBarWidth::Auto,
+                StackedBarWidth::Fixed(u32::MAX),
+                StackedBarWidth::Percentage(1.0),
+            ] {
+                let mut bars = AnimatedStackedBarChart::<Rgb565>::new();
+                bars.set_bar_width(width);
+                assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                    bars.draw(&data, &config, viewport, target).unwrap();
+                });
+            }
+        }
+    }
+}
+
+/// Stacked areas and their outlines (the dots, for one point) in viewports
+/// reaching past `i32::MAX`, with and without a background.
+#[test]
+fn clipping_target_stacked_lines_past_limit() {
+    let mut one = Data::new();
+    for (name, color) in [("a", Rgb565::RED), ("b", Rgb565::BLUE)] {
+        let mut series = StaticDataSeries::<Point2D, 256>::new();
+        series.push(Point2D::new(0.0, 1.0)).unwrap();
+        one.add_layer(series, name, color).unwrap();
+    }
+    let several = clipping_stack();
+    for background_color in [None, Some(Rgb565::BLACK)] {
+        for margins in [Margins::all(0), Margins::all(10)] {
+            let config = ChartConfig {
+                background_color,
+                margins,
+                ..Default::default()
+            };
+            for line_width in [0, 1, 2, 9, u32::MAX] {
+                let mut lines = AnimatedStackedLineChart::<Rgb565>::new();
+                lines.set_line_width(line_width);
+                for data in [&several, &one] {
+                    assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                        lines.draw(data, &config, viewport, target).unwrap();
+                    });
+                }
+            }
+        }
+    }
+}
