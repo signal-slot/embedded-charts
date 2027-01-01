@@ -1329,3 +1329,190 @@ proptest! {
         prop_assert!(gen.generate_ticks(min, max, max_ticks).len() <= max_ticks.min(32));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Ordinary-sized viewports that reach past `i32::MAX`
+// ---------------------------------------------------------------------------
+
+/// 240 x 240 viewports whose far edge lies past `i32::MAX`, and one at
+/// `i32::MIN`.
+const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+    (i32::MIN, i32::MIN, 240, 240),
+];
+
+/// Calls `draw` for every past-limit viewport, into targets that clip fills to
+/// their own area and into one that does not.
+macro_rules! draw_past_limit {
+    (|$vp:ident, $target:ident| $draw:expr) => {{
+        assert_draws_clipped::<Rgb565>(PAST_LIMIT_VIEWPORTS, |$vp, $target| {
+            $draw.unwrap();
+        });
+        for &(x, y, w, h) in PAST_LIMIT_VIEWPORTS {
+            let $vp = Rectangle::new(Point::new(x, y), Size::new(w, h));
+            let $target = &mut RecordingTarget::<Rgb565>::new();
+            $draw.unwrap();
+        }
+    }};
+}
+
+const PATTERNS: [LinePattern; 4] = [
+    LinePattern::Solid,
+    LinePattern::Dashed,
+    LinePattern::Dotted,
+    LinePattern::DashDot,
+];
+
+/// A linear axis with line, ticks, labels and grid lines, in every orientation
+/// and position.
+fn past_limit_linear_axis<T: embedded_charts::axes::AxisValue>(min: T, max: T) {
+    for o in [AxisOrientation::Horizontal, AxisOrientation::Vertical] {
+        for p in [
+            AxisPosition::Bottom,
+            AxisPosition::Top,
+            AxisPosition::Left,
+            AxisPosition::Right,
+        ] {
+            for width in [1, 5] {
+                let mut style = AxisStyle::<Rgb565>::default();
+                style.axis_line.width = width;
+                style.major_ticks.line.width = width;
+                style.grid_lines = Some(LineStyle::solid(Rgb565::RED).width(width));
+                let axis = LinearAxis::<T, Rgb565>::new(min, max, o, p)
+                    .with_style(style)
+                    .show_line(true)
+                    .show_ticks(true)
+                    .show_labels(true)
+                    .show_grid(true);
+                draw_past_limit!(|vp, t| axis.draw(vp, t));
+                draw_past_limit!(|vp, t| axis.draw_axis_only(vp, t));
+                draw_past_limit!(|vp, t| axis.draw_grid_lines(vp, vp, t));
+            }
+        }
+    }
+}
+
+#[test]
+fn past_limit_i32_axes() {
+    past_limit_linear_axis::<i32>(0, 100);
+}
+
+#[test]
+fn past_limit_f32_axes() {
+    past_limit_linear_axis::<f32>(0.0, 100.0);
+}
+
+/// A grid style with wide enough lines to reach across the limit.
+fn past_limit_grid_style(pattern: LinePattern) -> GridStyle<Rgb565> {
+    let mut style = GridStyle::default();
+    style.major.line.line_style = LineStyle::solid(Rgb565::RED).width(5).pattern(pattern);
+    style
+}
+
+#[test]
+fn past_limit_linear_and_tick_based_grids() {
+    for o in [GridOrientation::Horizontal, GridOrientation::Vertical] {
+        for pattern in PATTERNS {
+            let style = past_limit_grid_style(pattern);
+            for spacing in [
+                GridSpacing::Auto,
+                GridSpacing::Pixels(7),
+                GridSpacing::DataUnits(10.0),
+            ] {
+                let grid = LinearGrid::<Rgb565>::new(o, spacing).with_style(style.clone());
+                draw_past_limit!(|vp, t| grid.draw(vp, t));
+            }
+            let x = LinearAxis::<f32, Rgb565>::new(
+                0.0,
+                100.0,
+                AxisOrientation::Horizontal,
+                AxisPosition::Bottom,
+            );
+            let grid = TickBasedGrid::<f32, Rgb565>::new(o).with_style(style.clone());
+            draw_past_limit!(|vp, t| grid.draw(vp, t));
+            draw_past_limit!(|vp, t| grid.draw_with_axis(vp, &x, t));
+            let x = LinearAxis::<i32, Rgb565>::new(
+                0,
+                100,
+                AxisOrientation::Vertical,
+                AxisPosition::Left,
+            );
+            let grid = TickBasedGrid::<i32, Rgb565>::new(o).with_style(style);
+            draw_past_limit!(|vp, t| grid.draw(vp, t));
+            draw_past_limit!(|vp, t| grid.draw_with_axis(vp, &x, t));
+        }
+    }
+}
+
+#[test]
+fn past_limit_custom_grids() {
+    // Lines around each corner of the past-limit viewports.
+    let positions = [
+        i32::MIN,
+        i32::MIN + 100,
+        0,
+        100,
+        i32::MAX - 239,
+        i32::MAX - 100,
+        i32::MAX - 1,
+        i32::MAX,
+    ];
+    for o in [GridOrientation::Horizontal, GridOrientation::Vertical] {
+        for pattern in PATTERNS {
+            let grid = CustomGrid::<Rgb565>::new(o)
+                .with_lines(&positions)
+                .with_style(past_limit_grid_style(pattern));
+            draw_past_limit!(|vp, t| grid.draw(vp, t));
+        }
+    }
+}
+
+#[test]
+fn past_limit_grid_systems() {
+    let x = LinearAxis::<f32, Rgb565>::new(
+        0.0,
+        100.0,
+        AxisOrientation::Horizontal,
+        AxisPosition::Bottom,
+    );
+    let y =
+        LinearAxis::<f32, Rgb565>::new(0.0, 100.0, AxisOrientation::Vertical, AxisPosition::Left);
+    let positions = [100, i32::MAX - 100, i32::MAX];
+    for pattern in PATTERNS {
+        for mut system in [
+            GridSystem::<Rgb565>::builder()
+                .horizontal_linear(GridSpacing::Auto)
+                .vertical_linear(GridSpacing::Pixels(7))
+                .build(),
+            GridSystem::<Rgb565>::builder()
+                .horizontal_tick_based_f32()
+                .vertical_tick_based_i32()
+                .build(),
+            GridSystem::<Rgb565>::builder()
+                .horizontal_custom(&positions)
+                .vertical_custom(&positions)
+                .build(),
+        ] {
+            system.set_style(past_limit_grid_style(pattern));
+            draw_past_limit!(|vp, t| system.draw(vp, t));
+            draw_past_limit!(|vp, t| system.draw_with_axes(vp, Some(&x), Some(&y), t));
+        }
+    }
+}
+
+/// The past-limit tests above would pass if nothing were drawn at all.
+#[test]
+fn past_limit_lines_still_reach_the_target() {
+    let viewport = Rectangle::new(Point::new(i32::MAX - 239, 0), Size::new(240, 240));
+    let axis =
+        LinearAxis::<i32, Rgb565>::new(0, 100, AxisOrientation::Vertical, AxisPosition::Left);
+    let mut target = RecordingTarget::<Rgb565>::new();
+    axis.draw(viewport, &mut target).unwrap();
+    assert!(target.pixels() > 0, "axis");
+    let grid = LinearGrid::<Rgb565>::new(GridOrientation::Horizontal, GridSpacing::Pixels(7));
+    let mut target = RecordingTarget::<Rgb565>::new();
+    grid.draw(viewport, &mut target).unwrap();
+    assert!(target.pixels() > 0, "grid");
+}
