@@ -1,6 +1,6 @@
 //! Copies the counting code out of the firmware's main.rs, so that the
 //! reproduction runs the real code. `FIRMWARE_MAIN_RS` names another main.rs
-//! (check.sh: the patched one).
+//! (check.sh: a copy of the commit, with or without the interrupt enable).
 use std::{env, fs, path::PathBuf};
 
 /// The text from `start` to the first `end` after it, both included.

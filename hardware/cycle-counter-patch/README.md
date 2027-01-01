@@ -1,7 +1,8 @@
-# Patch for lost counter wraps in the FRDM-MCXA153 firmware
+# Lost counter wraps in the FRDM-MCXA153 firmware
 
-`hardware/frdm-mcxa153/src/main.rs` can report far too few cycles for a long
-draw. Other open work holds that crate, so the fix is kept here as a patch.
+`hardware/frdm-mcxa153/src/main.rs` could report far too few cycles for a long
+draw. **The fix has landed in the firmware.** This directory is now its
+regression test (the name is from the time when the fix was only a patch).
 
 **Nothing here was verified on a board.** In particular, two things are not
 verified: whether the boot ROM starts the image with PRIMASK set, and the DWT
@@ -9,60 +10,54 @@ path (QEMU has no DWT cycle counter, so every emulator run uses SysTick).
 
 ## The fault
 
-The firmware reads the DWT cycle counter if the core has one. This patch does
-not change that path. **It matters only when the boot line says
-`clock=systick`.**
+The firmware reads the DWT cycle counter if the core has one. The fix does not
+change that path. **It matters only when the boot line says `clock=systick`.**
 
 Without a DWT counter it uses SysTick. SysTick has 24 bits, so it starts again
 every 2^24 = 16,777,216 cycles (a "wrap"). An interrupt handler counts the
-wraps. The firmware never enables interrupts itself: it relies on finding them
-enabled. If the boot ROM starts the image with interrupts off (PRIMASK = 1),
-the handler never runs and every wrap is lost:
+wraps. The firmware did not enable interrupts itself: it relied on finding
+them enabled. If the boot ROM starts the image with interrupts off
+(PRIMASK = 1), the handler never runs and every wrap is lost:
 
 - a draw longer than one wrap reports 2^24 cycles too few for each wrap;
 - a shorter draw that happens to cross a wrap reports a huge number, just
   below 2^32 = 4,294,967,296.
 
-The patch enables interrupts after it has started SysTick. It also reads the
-counter and the wrap count with interrupts off and adds a wrap that has
+The firmware now enables interrupts after it has started SysTick. It also reads
+the counter and the wrap count with interrupts off and adds a wrap that has
 happened but is not counted yet.
 
 With interrupts on, a wrap in the middle of a draw puts a small exception
 frame on the stack, so `stack=` can be a few dozen bytes higher in such a run.
-The firmware as it is does the same if the boot ROM leaves interrupts on.
+The same was true before if the boot ROM left interrupts on.
 
-## Apply and check
+## Check
 
-From the repository root:
-
-```sh
-git apply hardware/cycle-counter-patch/cycle-counter.patch
-```
-
-`check.sh` tests the patch on a copy of the last commit and leaves the working
-tree alone; it works from any directory and needs `qemu-system-arm`:
+`check.sh` tests the firmware of the last commit (not uncommitted changes) and
+leaves the working tree alone; it works from any directory and needs
+`qemu-system-arm`:
 
 ```sh
 bash hardware/cycle-counter-patch/check.sh
 ```
 
-It builds the firmware with and without the patch and checks the size limit.
-Then it times loops of 0.1, 1 and 3.3 wraps on an emulated Cortex-M33 (QEMU
-mps2-an505), each from six start phases. `repro/build.rs` takes the counting
-code from the firmware source, so there is no second copy of it. The emulator
-runs with a fixed time per instruction, so the right answer is known.
+It builds the firmware and checks the size limit. Then it times loops of 0.1, 1
+and 3.3 wraps on an emulated Cortex-M33 (QEMU mps2-an505), each from six start
+phases, entered with PRIMASK set and clear. `repro/build.rs` takes the
+counting code from the firmware source, so there is no second copy of it. The
+emulator runs with a fixed time per instruction, so the right answer is known.
 
-Wraps lost per loop, on `b68169e` with QEMU 8.2.2 and the patch as stored:
+It proves, on the emulator, that the committed counting code loses no wrap in
+either state. To show that the test can fail, it repeats the runs on a scratch
+copy without the interrupt enable: with PRIMASK = 1 the 3.3-wrap loops must
+lose at least 2 wraps. (One wrap can still be added there, because it is
+pending, so the shorter loops may show no loss.)
 
-| Loop | Before, PRIMASK = 1 | Before, PRIMASK = 0 | After, both |
-|---|---|---|---|
-| 0.1 wraps | 0 or 1, by start phase | 0 | 0 |
-| 1 wrap | 1 | 0 | 0 |
-| 3.3 wraps | 3 or 4, by start phase | 0 | 0 |
+It does not prove that the added pending wrap is needed: with interrupts on,
+the handler counts a wrap before these runs can miss it. It does not run the
+DWT path.
 
 The ticks that `repro` prints are emulator ticks, **not** cycles of the board.
-
-Delete this directory when the change has landed.
 
 ## At the board
 
@@ -77,8 +72,9 @@ RUN_RAWLOG=frdm.raw hardware/run.sh frdm-mcxa153 'std; std'
 grep -a clock= frdm.raw
 ```
 
-`clock=dwt`: the fault described here cannot occur. `clock=systick`: apply the
-patch before you measure.
+`clock=dwt`: the fault described here cannot occur. `clock=systick`: check that
+the firmware you flashed contains the fix (`cortex_m::interrupt::enable` in
+`src/main.rs`).
 
 **(b) Send `std` twice** (the command above does). [probe-rs issue
 #4757](https://github.com/probe-rs/probe-rs/issues/4757) reports that probe-rs
