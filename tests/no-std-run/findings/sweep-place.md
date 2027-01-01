@@ -8,6 +8,12 @@ host in all 600 cases of every backend, so none of these is a difference between
 host and target. These are emulator results, not on-board ones. `src/**` is not
 edited here: results in review hold it.
 
+**State on `main` at `18bdcf4c`:** faults 1 and 3 are fixed, by `e4c1bc01` and
+`aa2ffd0f`. Of fault 2, `6e079e56` fixed the border. Fault 4 is open and the only
+one in the list of `check.sh`; `9cf2f314` changed which cases show it, see
+[below](#the-cases-that-9cf2f314-changed). The table, the failure counts and the
+line numbers that follow are those of `b0995fb`.
+
 | Fault | Source | Backends | Existing fix, not on `main` |
 |---|---|---|---|
 | 1. A connection line that crosses a small target is left out | `src/chart/scatter.rs:911` | all five | commit `60a0f9d` |
@@ -62,7 +68,8 @@ on `refs/connected/origin/remotes/origin/connected/01a2ad7c-c2ed-7446-a7ad-54694
 (tip `9cf1846`). Its change of `src/` applies to `b0995fb`. **Prefer it** to a new
 patch.
 
-In `check.sh`: `clipped scatter 12`.
+**Landed** as `e4c1bc01`. `clipped scatter 12` passes since then and is no longer in
+`check.sh`.
 
 ## 2. Marker borders and strokes are cut off at the edge
 
@@ -131,7 +138,8 @@ the top of the display, or is drawn through `translated`.
 (tip `997bfe5`). It interpolates in integers. **Prefer it.** With its change of
 `src/` no case fails any more with the four backends that have no fault 4.
 
-In `check.sh`: `moved curve 9` and `moved curve 28`.
+**Landed** as `aa2ffd0f`. `moved curve 9` and `28` pass since then and are no longer
+in `check.sh`.
 
 ## 4. An anti-aliased line changes far from the origin
 
@@ -179,7 +187,61 @@ fixes above, on the host, showed no failure of `sweep-place properties` with any
 backend, with 5000 cases per chart type and the seeds 595 and 7. The checks of the
 stored patch are in [place-patches/README.md](place-patches/README.md).
 
-In `check.sh`: `moved line 8` and `16`, `moved smoothed_line 0`, `2` and `16`.
+In `check.sh`: `moved line 8` and `16`, `moved smoothed_line 0`, `16` and `18`.
+
+### The cases that `9cf2f314` changed
+
+After the list was made, the sweep reported 27 wrong pixels instead of 25 for
+`moved smoothed_line 16`, and a failure of `moved smoothed_line 18`. Both are this
+fault, not a new one. The sweep of `18bdcf4c` was run on the host against the library
+before and after each commit that changed line charts:
+
+| Commit | `line 16` | `smoothed_line 2` | `smoothed_line 16` | `smoothed_line 18` |
+|---|---|---|---|---|
+| parent of `9cf2f314` | 25 | 1 | 25 | passes |
+| `9cf2f314` fix: smooth the anti-aliased line of a smoothed LineChart | 25 | passes | **27** | **1** |
+| `7b668148` fix: blend an anti-aliased line with its area fill where it lies on it | 16 | passes | 27 | 1 |
+| `42378a30`, `569a9316`, `599f5cd5`, `bc1d931d`, `c684ffaf`, `18bdcf4c` | 16 | passes | 27 | 1 |
+
+`line 8` (13) and `smoothed_line 0` (17) are the same in all of them.
+
+**Cause.** Until `9cf2f314` the anti-aliased line of a smoothed chart joined the data
+points with straight segments. Since then it follows the curve. It is another line with
+other edge pixels, so the rounding hits other ones. The positions are still absolute
+`f32` values: `Mapping::place_f32` in `src/chart/line.rs` (line 555 at `18bdcf4c`),
+now also used by `draw_smoothed_aa`.
+
+**The pictures are better than before.** Line without markers, compared with the same
+curve computed in `f64`; "colour steps" is the largest difference in one channel:
+
+| Case | Viewport | Pixels of the curve | Wrong before `9cf2f314` | Wrong at `18bdcf4c` |
+|---|---|---|---|---|
+| 16 | (266, -288) | 737 | 327, up to 63 steps | 14, all by 1 step |
+| 16, moved | (-82258, -86869) | 737 | 334, up to 63 steps | 73: 71 by 1 step, 2 faint ones drawn on one side only |
+| 18 | (3, -55) | 316 | 402, up to 56 steps | 4, all by 1 step |
+| 18, moved | (490, 129) | 316 | 402, up to 56 steps | 5, all by 1 step |
+
+"Wrong" includes pixels drawn beside the curve, so it can exceed the pixels of the
+curve.
+
+**The position dependence is of equal quality.** All 27 pixels of case 16 and the one
+of case 18 are off by a single colour step, as were the 25 before. In every one, the
+picture near the origin has the colour of the chart drawn at (0, 0), and the one moved
+away has not. For case 18 that pixel is (510, 152): `ef60` instead of `ef80`, one step
+of green.
+
+**Proof of the cause.** In a scratch copy of `18bdcf4c`, all anti-aliased lines were
+computed relative to the viewport and drawn through `translated`, as the stored patch
+does. Host, `floating-point`, failed cases:
+
+| Property | 40 cases: `main` | relative | 1000 cases: `main` | relative |
+|---|---|---|---|---|
+| `moved line` | 2 | 0 | 61 | 0 |
+| `moved smoothed_line` | 3 | 0 | 67 | 0 |
+
+The stored `aa-line-far-from-origin.patch` is older than `draw_smoothed_aa`: it no
+longer applies and does not cover smoothed lines. A fix today has to shift the mapping
+once in the line chart's `draw`, before its three anti-aliased calls.
 
 ## Not a failure: drawing outside the viewport
 

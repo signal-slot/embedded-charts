@@ -30,14 +30,11 @@ export LC_ALL=C
 # The counts describe faults, not correct pictures: no checksum or other expected
 # picture is stored, those are still computed from this tree in every run.
 known='
-1 * clipped scatter 12 14
-3 * moved curve 9 2
-3 * moved curve 28 46
 4 floating-point moved line 8 13
-4 floating-point moved line 16 25
+4 floating-point moved line 16 16
 4 floating-point moved smoothed_line 0 17
-4 floating-point moved smoothed_line 2 1
-4 floating-point moved smoothed_line 16 25
+4 floating-point moved smoothed_line 16 27
+4 floating-point moved smoothed_line 18 1
 '
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

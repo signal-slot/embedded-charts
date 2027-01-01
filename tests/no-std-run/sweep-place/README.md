@@ -100,7 +100,7 @@ known fault cannot get worse unnoticed:
 
 ```text
 <finding> <backend or *> <property> <chart type> <case> <wrong pixels>
-3 * moved curve 28 46
+4 floating-point moved line 8 13
 ```
 
 The number is the `N pixels` of the `FAILED` line. A `*` entry holds for every
@@ -122,6 +122,17 @@ add an entry with the own count for each backend that has fewer. If it passes wi
 some backends only, replace it by one entry for each backend that still fails. If
 a change makes a count larger on purpose (the case draws more now, so more of its
 pixels are wrong), say why in the commit that raises it.
+
+All entries today are finding 4: `floating-point` computes an anti-aliased line in
+absolute `f32` screen positions, so far from the origin the coverage of a few edge
+pixels is rounded to the neighbouring colour. Which pixels depends on the line
+itself, so a fix that draws another line also changes the cases and counts.
+Commit `9cf2f314` did that: anti-aliased smoothed lines now follow their curve
+instead of the straight lines between the data points. `moved smoothed_line 16`
+went from 25 to 27 pixels, `18` began to fail with one, and `2` stopped failing.
+The finding has the pixel evidence that this is the same fault and the pictures got
+better. Before you raise a count for this reason, show the same: every wrong pixel
+is off by one step, and with positions relative to the viewport the case passes.
 
 ## check.sh
 
