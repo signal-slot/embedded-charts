@@ -9,6 +9,7 @@ use embedded_charts::{
         BarChart, BarOrientation, BarWidth,
     },
     data::{point::Point2D, series::StaticDataSeries},
+    style::{BorderStyle, LineStyle},
 };
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 use proptest::prelude::*;
@@ -312,5 +313,52 @@ fn clipping_target_bar() {
         assert_draws_clipped(CLIPPING_VIEWPORTS, |viewport, target| {
             let _ = chart.draw(&clipping_series(), chart.config(), viewport, target);
         });
+    }
+}
+
+/// Ordinary-sized viewports that reach past `i32::MAX`.
+const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+];
+
+/// Bars in viewports reaching past `i32::MAX`, with and without background and
+/// border, on a display that computes the corner of every fill in `i32`.
+/// `BarChart` draws no axes and no title.
+#[test]
+fn clipping_target_bar_past_limit() {
+    let mut mixed = StaticDataSeries::<Point2D, 256>::new();
+    for (x, y) in [(0.0, -2.0), (1.0, 3.0), (2.0, 0.0), (3.0, 1.0)] {
+        mixed.push(Point2D::new(x, y)).unwrap();
+    }
+    for o in [BarOrientation::Vertical, BarOrientation::Horizontal] {
+        for w in [
+            BarWidth::Auto,
+            BarWidth::Fixed(u32::MAX),
+            BarWidth::Percentage(0.8),
+        ] {
+            for background in [None, Some(Rgb565::BLACK)] {
+                for border in [0, 1, 2, 9] {
+                    for margins in [Margins::all(0), Margins::all(10)] {
+                        let mut chart =
+                            chart_with(o, w, 2, margins, &[Rgb565::RED], background, false);
+                        if border > 0 {
+                            let mut style = chart.style().clone();
+                            let mut stroke = BorderStyle::<Rgb565>::default();
+                            stroke.line = LineStyle::solid(Rgb565::WHITE).width(border);
+                            stroke.visible = true;
+                            style.border = Some(stroke);
+                            chart.set_style(style);
+                        }
+                        for data in [&clipping_series(), &mixed] {
+                            assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                                chart.draw(data, chart.config(), viewport, target).unwrap();
+                            });
+                        }
+                    }
+                }
+            }
+        }
     }
 }
