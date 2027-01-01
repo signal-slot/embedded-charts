@@ -15,19 +15,26 @@ use embedded_graphics::{
     primitives::{Line, PrimitiveStyle, Rectangle},
 };
 
-/// `origin + offset` for an offset of at most one `u32` in either direction,
-/// saturated to the `i32` range. NaN counts as 0.
+/// `origin + offset`, saturated to the `i32` range. NaN counts as 0.
 ///
-/// Exact in 32 bits: a larger offset saturates the sum whatever the origin.
-/// Not inlined: the copies at the many callers cost several hundred bytes.
+/// The offset is at most one `u32` in either direction: a larger one saturates
+/// the sum whatever the origin. Not inlined: the copies at the many callers
+/// cost several hundred bytes.
 #[inline(never)]
-pub(crate) fn offset_coord(origin: i32, offset: f32) -> i32 {
+fn offset_from(origin: i64, offset: f32) -> i32 {
     // `as` maps NaN to 0 and saturates.
-    if offset < 0.0 {
-        origin.saturating_sub_unsigned(-offset as u32)
+    let steps = i64::from(offset.abs() as u32);
+    let place = if offset.is_sign_negative() {
+        origin - steps
     } else {
-        origin.saturating_add_unsigned(offset as u32)
-    }
+        origin + steps
+    };
+    place.clamp(i32::MIN.into(), i32::MAX.into()) as i32
+}
+
+/// [`offset_from`] for a coordinate.
+pub(crate) fn offset_coord(origin: i32, offset: f32) -> i32 {
+    offset_from(origin.into(), offset)
 }
 
 /// Last pixel of a span of `size` pixels starting at `origin`
@@ -461,7 +468,8 @@ where
         {
             if is_major {
                 let (start, end) = self.calculate_grid_line(value, viewport, chart_area);
-                draw_straight_line(start, end, grid_style, target)?;
+                let vertical = self.config.orientation == AxisOrientation::Horizontal;
+                draw_straight_stroke(start, end, vertical, grid_style, target)?;
             }
         }
 
@@ -481,7 +489,8 @@ where
         // Draw the main axis line
         if self.config.show_line {
             let (start, end) = self.calculate_axis_line(viewport);
-            draw_straight_line(start, end, &self.style.axis_line, target)?;
+            let vertical = self.config.orientation == AxisOrientation::Vertical;
+            draw_straight_stroke(start, end, vertical, &self.style.axis_line, target)?;
         }
 
         self.draw_ticks_and_labels(viewport, target)?;
@@ -517,29 +526,52 @@ where
     fn transform_value(&self, value: T, viewport: Rectangle) -> i32 {
         let (min, max) = (self.config.min, self.config.max);
         let range = distance(min, max);
+        let vertical = self.config.orientation == AxisOrientation::Vertical;
+        let (origin, size) = if vertical {
+            (viewport.top_left.y, viewport.size.height)
+        } else {
+            (viewport.top_left.x, viewport.size.width)
+        };
 
         // Also for limits that differ, but not in f32
         if max <= min || range <= 0.0 {
-            return match self.config.orientation {
-                AxisOrientation::Horizontal => end(viewport.top_left.x, viewport.size.width / 2),
-                AxisOrientation::Vertical => end(viewport.top_left.y, viewport.size.height / 2),
-            };
+            // The pixel the charts give to the middle of the range
+            return end(
+                origin,
+                if vertical {
+                    size / 2
+                } else {
+                    size.saturating_sub(1) / 2
+                },
+            );
         }
 
-        let normalized = distance(min, value) / range;
+        let (mut part, mut range) = (distance(min, value), range);
+        if !range.is_finite() {
+            // The limits are more than f32::MAX apart: halve them first
+            let min = min.to_f32() / 2.0;
+            part = value.to_f32() / 2.0 - min;
+            range = max.to_f32() / 2.0 - min;
+        }
+        let normalized = part / range;
 
-        match self.config.orientation {
-            AxisOrientation::Horizontal => offset_coord(
-                viewport.top_left.x,
-                normalized * (viewport.size.width as f32 - 1.0),
-            ),
-            AxisOrientation::Vertical => {
-                // Y-axis is flipped (higher values at the top)
-                offset_coord(
-                    edge(viewport.top_left.y, viewport.size.height),
-                    -(normalized * (viewport.size.height as f32 - 1.0)),
-                )
-            }
+        let offset = normalized * (size as f32 - 1.0);
+        let place = if vertical {
+            // Y-axis is flipped (higher values at the top). The last row may
+            // lie past `i32::MAX`: cutting it to `i32` first would move every
+            // value up.
+            offset_from(i64::from(origin) + i64::from(size) - 1, -offset)
+        } else {
+            offset_from(origin.into(), offset)
+        };
+        // From 2^24 pixels on, f32 rounds the length up: a value inside the
+        // range must not pass the last pixel. The bits of a negative number
+        // or NaN are above those of 1; a float comparison is a call without
+        // an FPU. `min` first: an empty viewport ends before its origin.
+        if normalized.to_bits() <= 1.0f32.to_bits() {
+            place.min(edge(origin, size)).max(origin)
+        } else {
+            place
         }
     }
 
@@ -635,6 +667,9 @@ where
 /// Draws the visible part of a solid horizontal or vertical line as one
 /// `fill_solid`. Every line of an axis or a grid is straight, so they draw
 /// through this function and do not link the code for diagonal lines.
+///
+/// A line of one pixel (`start == end`) counts as horizontal; see
+/// [`draw_straight_stroke`] for one whose direction is known.
 pub(crate) fn draw_straight_line<C, D>(
     start: Point,
     end: Point,
@@ -645,11 +680,42 @@ where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
-    let rect = clip_straight(start, end, target.bounding_box(), style.width)
-        // `None` for a zero width, which draws nothing.
-        .and_then(|(start, end)| crate::chart::axis_line::axis_line_rect(start, end, style.width))
-        .and_then(|rect| crate::chart::axis_line::drawable_rect(rect, target.bounding_box()));
-    match rect {
+    draw_straight_stroke(start, end, false, style, target)
+}
+
+/// [`draw_straight_line`] for a line whose direction is known: `vertical`
+/// puts the width of a line one pixel long across it, as for a longer line
+/// drawn from top to bottom.
+fn draw_straight_stroke<C, D>(
+    start: Point,
+    end: Point,
+    vertical: bool,
+    style: &LineStyle<C>,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let bounds = target.bounding_box();
+    let Some((mut from, mut to)) = clip_straight(start, end, bounds, style.width) else {
+        return Ok(());
+    };
+    // `axis_line_rect` takes a single point as a horizontal line: give it two
+    // rows and keep one. Rows 0 and 1, because there is none after `i32::MAX`.
+    let one_row = vertical && start == end;
+    if one_row {
+        (from.y, to.y) = (0, 1);
+    }
+    // `None` for a zero width, which draws nothing.
+    let Some(mut rect) = crate::chart::axis_line::axis_line_rect(from, to, style.width) else {
+        return Ok(());
+    };
+    if one_row {
+        rect.top_left.y = start.y;
+        rect.size.height = 1;
+    }
+    match crate::chart::axis_line::drawable_rect(rect, bounds) {
         Some(rect) => target
             .fill_solid(&rect, style.color)
             .map_err(|_| crate::error::ChartError::RenderingError),
@@ -765,7 +831,9 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
             }
         };
 
-        draw_straight_line(start, end, style, target)
+        // A tick of length 0 is still a stroke across its axis
+        let vertical = orientation == AxisOrientation::Horizontal;
+        draw_straight_stroke(start, end, vertical, style, target)
     }
 
     fn draw_grid_line<D>(
