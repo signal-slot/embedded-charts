@@ -269,3 +269,42 @@ fn clipping_target_boxplot() {
         let _ = chart.draw(&data, viewport, target);
     });
 }
+
+/// Viewports of an ordinary size that reach past `i32::MAX`.
+const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+];
+
+#[test]
+fn past_limit_boxplot() {
+    let mut data = BoxPlotData::<8>::new();
+    for i in 0..8 {
+        let i = i as f32;
+        data.push(BoxPlotStats::new(i, i + 1.0, i + 2.0, i + 3.0, i + 4.0).unwrap())
+            .unwrap();
+    }
+    for background in [None, Some(Rgb565::BLACK)] {
+        for margins in [Margins::all(0), Margins::all(10)] {
+            // Caps wider than a slot reach to the edges of the plot area.
+            for cap in [5, u32::MAX] {
+                let mut builder = BoxPlotChart::<Rgb565>::builder()
+                    .margins(margins)
+                    .cap_width(cap);
+                if let Some(color) = background {
+                    builder = builder.background_color(color);
+                }
+                let chart = builder.build().unwrap();
+                // The errors below are ignored, so make sure that there is a drawing.
+                let mut t = RecordingTarget::<Rgb565>::new();
+                let ordinary = Rectangle::new(Point::zero(), Size::new(240, 240));
+                chart.draw(&data, ordinary, &mut t).unwrap();
+                assert!(t.pixels() > 0);
+                assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                    let _ = chart.draw(&data, viewport, target);
+                });
+            }
+        }
+    }
+}

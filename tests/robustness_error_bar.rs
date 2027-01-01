@@ -302,3 +302,35 @@ fn clipping_target_error_bars() {
         let _ = renderer.draw(&data, viewport, target);
     });
 }
+
+/// Viewports of an ordinary size that reach past `i32::MAX`.
+const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+];
+
+// The renderer has neither a background colour nor a border.
+#[test]
+fn past_limit_error_bars() {
+    let points: [ErrorPoint; 5] = core::array::from_fn(|i| {
+        let i = i as f32;
+        ErrorPoint::new(Point2D::new(i, i), ErrorValue::symmetric(1.0).with_x(1.0))
+    });
+    let data = data::<5>(&points);
+    for margins in [Margins::all(0), Margins::all(10)] {
+        for line in [1, 3, u32::MAX] {
+            for cap in [0, 5, u32::MAX] {
+                let renderer = renderer(line, cap, margins, None);
+                // The errors below are ignored, so make sure that there is a drawing.
+                let mut t = RecordingTarget::<Rgb565>::new();
+                let ordinary = Rectangle::new(Point::zero(), Size::new(240, 240));
+                renderer.draw(&data, ordinary, &mut t).unwrap();
+                assert!(t.pixels() > 0);
+                assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                    let _ = renderer.draw(&data, viewport, target);
+                });
+            }
+        }
+    }
+}
