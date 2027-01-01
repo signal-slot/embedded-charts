@@ -52,13 +52,19 @@ and the four error counters.
 | 0 | the three charts are there and no pixel differs |
 | 1 | a difference, a missing chart, an unreadable trace, or the firmware or this tool does not build or the firmware does not start |
 | 2 | a tool is missing or the arguments are wrong |
+| 129, 130, 143 | stopped by SIGHUP, SIGINT or SIGTERM; the boot is stopped too |
 
 The trace goes below `TMPDIR` (without it, below the cargo target directory) and
-is removed at the end, also after a failure or Ctrl-C. To keep it, name a file:
+is removed at the end, also after a failure or a signal. To keep it, name a file
+(without `%`, which QEMU would not take literally):
 
 ```sh
 PIXEL_TRACE="$PWD/m5.trace" bash hardware/m5stack-pixels/check.sh
 ```
+
+A `CARGO_TARGET_DIR` or `CARGO_BUILD_TARGET_DIR` counts from where `check.sh`
+is called, and each checkout gets its own subdirectory there, so that another
+checkout cannot replace the tool during the boot.
 
 ## Use the tool alone
 
@@ -105,7 +111,8 @@ area was drawn after the last `END`.
 hardware/m5stack-pixels/check-selftest.sh
 ```
 
-It needs cargo only. It makes synthetic traces from the host picture
+It needs cargo only. It runs `check.sh` with stand-ins for cargo and the boot
+script (target directories, `PIXEL_TRACE`, signals). It also makes synthetic traces from the host picture
 (`m5stack-pixels synth`) and checks the results for an equal picture, one
 changed pixel, a missing chart, cut traces, a pixel outside the panel, the
 largest address window, an unknown file and wrong arguments. The synthetic traces do not show that the
