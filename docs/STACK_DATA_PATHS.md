@@ -299,7 +299,8 @@ The scenario frame is within about 250 B of the measured peak for every scenario
 Ordered by measured bytes. "Extra" is the peak minus what the data itself
 must occupy (the scenario's inputs and outputs counted once), or the
 difference to the in-place variant of the same path. Locations are the
-functions the audit named.
+functions the audit named. The table describes the code before the cuts; some
+functions in it (`merge_sort_recursive`) no longer exist.
 
 | Id | Peak | Extra | Where | What |
 |---|---:|---:|---|---|
@@ -370,19 +371,19 @@ O4 was not used (see the id note below).
   points, stopped repeating that check.
 - `aggregate` with `Median` kept only the first 32 points of a group
   (`heapless::Vec<_, 32>` for the coordinates); larger groups silently dropped
-  the rest. **Fixed**: `aggregate_group` now finds the k-th smallest of each
-  coordinate by counting (`kth_smallest`: the candidate `c` with
-  `count(< c) <= k < count(<= c)` under `f32::total_cmp`), O(n^2) comparisons,
-  O(1) stack, no buffer and no sort, so the median is exact for any group size
-  up to the series capacity. Stack, same harness run base vs fix: `aggmedian`
-  4656 -> 4424 B (check `9420d82b` unchanged: the harness groups are 4 points);
-  every `aggregate_into` scenario fell to 4424 B because they share the
-  function. With a large group, the `aggmedianlarge` scenario (`Median` over
-  one group of 254 points) also peaks at 4424 B (check `3f8c3949`). These
-  figures are from the run of that fix; since `f857f39` groups of up to 56
-  points are selected in a stack buffer and `aggmedian` peaks higher (see the
-  table). Regression
-  test: `tests/aggregation_median_large_group.rs`.
+  the rest. **Fixed**: `aggregate` now gives the exact median for any group
+  size up to the series capacity. Today `median` (`aggregation.rs`) selects a
+  group of up to 56 points in a stack buffer (since `f857f39`) and reads a
+  larger group in place, by halving the range of values (`median_by_passes`).
+  The first fix counted instead (a function `kth_smallest`, O(n^2) comparisons,
+  no buffer; replaced in `c2be35f`). Stack, same harness run, base vs that first
+  fix: `aggmedian` 4656 -> 4424 B (check `9420d82b` unchanged: the harness
+  groups are 4 points); every `aggregate_into` scenario fell to 4424 B because
+  they share the function. With a large group, the `aggmedianlarge` scenario
+  (`Median` over one group of 254 points) also peaked at 4424 B (check
+  `3f8c3949`). These figures are from the run of that fix; for the current
+  peaks see the table. Regression test:
+  `tests/aggregation_median_large_group.rs`.
 
 Candidates with no measured cost:
 
@@ -408,52 +409,52 @@ numbers are O2b, O2c and O9.
 
 ## Fixed capacities in src/data/ (audit, plan #575)
 
-Which fixed capacities in `src/data/` can lose user data? Line numbers are for
-commit `b097d6c`. This is a reading of the source with the greps below; no
-stack was re-measured for it.
+Which fixed capacities in `src/data/` can lose user data? Checked at commit
+`a0b52ba2`; line numbers are for that commit. This is a reading of the source
+with the greps below; no stack was re-measured for it.
 
-**Result.** No container in `src/data/` now drops points without telling the
-caller, apart from the documented sliding windows that overwrite the oldest
-point. The 32-point `heapless::Vec` truncation of `Median` in `aggregate_group`
-(`aggregation.rs`) is **gone**: `kth_smallest` (`aggregation.rs:803`) needs no
-buffer. The full rescan on every push in `update_bounds` (`streaming.rs:289`)
-is **fixed**: it is not a capacity, and `update_bounds` no longer calls
-`calculate_bounds`. It reads the whole window (`rescan_bounds`, which computes
-the same bounds) only when the cached bounds are not exact, when the evicted
-point lay on a y bound, or when it lay on an x bound of a window not sorted by x
-(see Known issues above). One limit
-remains for later plans: the 32-byte series labels, truncated as documented. The
-memory threshold of the streaming buffer limited a default buffer at `b097d6c`
-(default 80 %); `aebde0f` fixed that by making the default 100.0.
+**Result.** No container in `src/data/` drops points without telling the caller,
+apart from the documented sliding windows that overwrite the oldest point. The
+median of `Median` in `aggregate_group` uses a fixed stack array of
+`MEDIAN_BUFFER` = 56 keys (`aggregation.rs:1185`), but it truncates nothing: a
+group of more than 56 points does not go into the array, and `median_by_passes`
+reads the whole group in place, so the median is exact for any group size. The
+one silent truncation left is the 32-byte series label, as documented. The greps
+`heapless::` with a literal capacity, `let _ = ..push` and `[x; K]` (the first
+three below) give 10 hits; each has a row in the first table.
 
-### Sites matched by the three greps
+### Sites matched by the first three greps
 
 | file:line | Container and capacity | Holds | Overflow behaviour | Verdict | Suggested fix |
 |---|---|---|---|---|---|
-| `src/data/ring_buffer.rs:302` | `let _ = data.push`, capacity `N` | preallocation filler | cannot overflow: at most `N` iterations, and `default_value()` returns `None` | no truncation; dead code | optionally remove the `preallocate` loop |
-| `src/data/ring_buffer.rs:710` | `let _ = out.push`, `heapless::Vec<Point2D,N>` | downsampled ring points | cannot overflow: at most `len() <= N` points into a cleared `out` | no truncation | none |
-| `src/data/ring_buffer.rs:804` | `heapless::Vec<Point2D,3>` | test collect | test only | no truncation | none |
-| `src/data/series.rs:595` | `let _ = self.buffer.push`, `heapless::Vec<T,N>` | sliding window points | cannot overflow: runs only when the window is not full; a full window overwrites the oldest point | no truncation | none |
+| `src/data/ring_buffer.rs:421` | `let _ = data.push` in `RingBuffer::with_config`, capacity `N` | preallocation filler | cannot overflow: at most `N` iterations, and `default_value()` returns `None` | no truncation; dead code | optionally remove the `preallocate` loop |
+| `src/data/ring_buffer.rs:885` | `let _ = out.push` in `RingBuffer::downsample_into`, `heapless::Vec<Point2D,N>` | downsampled ring points | cannot overflow: at most `len() <= N` points into a cleared `out` | no truncation | none |
+| `src/data/series.rs:604` | `let _ = self.buffer.push` in `SlidingWindowSeries::push`, `heapless::Vec<T,N>` | sliding window points | cannot overflow: runs only when the window is not full | no truncation | none |
 | `src/data/mod.rs:122` | `let _ = streaming_data.push` | doc example, window of 100 | `push` returns `()` | no truncation | optionally drop the `let _ =` |
-| third grep (`[_; K]`) | - | - | - | no hits | - |
+| `src/data/aggregation.rs:1185` | `[0; MEDIAN_BUFFER]` in `median_in_buffer`, 56 `i32` keys (`:1159`) | order keys of one coordinate of a group | not reached: `median` (`:1166`) calls it only for at most 56 points, and `median_by_passes` (`:1246`) for more, with no buffer | no truncation, exact median for any group size | none |
+| `src/data/aggregation.rs:1330`, `:1367` | `[_; MAX]` (1000), `[_; MEDIAN_BUFFER]` | test data | test only | no truncation | none |
+| `src/data/ring_buffer.rs:963` | `[&[Point2D]; 2]`, parameter of `window_mean` | the two slices of a window, not points | cannot overflow: a window of a ring has two parts | no truncation | none |
+| `src/data/ring_buffer.rs:1093` | `[Point2D; 40]` | test data | test only | no truncation | none |
+| `src/data/ring_buffer.rs:1149` | `heapless::Vec<Point2D,3>` | test collect | test only | no truncation | none |
 
-### Other fixed-capacity sites (the three greps miss them)
+### Other fixed-capacity sites (found by the other greps and by reading)
 
 | file:line | Container and capacity | Holds | Overflow behaviour | Verdict | Suggested fix |
 |---|---|---|---|---|---|
-| `src/data/series.rs:93-100`, `:111` | `heapless::String<32>` | `StaticDataSeries` label (also through `MultiSeries::push_series`) | silent: cut to at most 32 bytes on a character boundary | documented truncation (was: whole label silently ignored; fixed by `b3d10bb`) | a fallible setter, if callers must know (API addition) |
-| `src/data/series.rs:544` | `heapless::String<32>` | `SlidingWindowSeries` label | same as above | documented truncation | same as above |
-| `src/data/series.rs:672`, `:673` | `let _ = vec.extend_from_slice`, `heapless::Vec<T,N>` | the two halves of the window | cannot overflow: together at most `N` points | no truncation | none |
-| `src/data/series.rs:586` | `SlidingWindowSeries<T,N>` | window points | overwrites the oldest point; `N == 0` stores nothing | by design (sliding window) | none |
-| `src/data/series.rs:151`, `:156` | `StaticDataSeries<T,N>` | points | error `BufferFull`; `extend` keeps what it added before the error | reported | none |
-| `src/data/series.rs:425` | `Vec<_,SERIES>` | series of `MultiSeries` | error `BufferFull` | reported | none |
-| `src/data/aggregation.rs:470`, `:534`, `:638`, `:673` | caller-chosen `N` of the output series | aggregated, downsampled or copied points | error `BufferFull`; the output keeps what was written before the error | reported | none |
-| `src/data/ring_buffer.rs:336`, `:417` | `RingBuffer<T,N>` | points | by `overflow_mode`: overwrites the oldest, or `Reject` (`push`: error `BufferFull`; `extend`: stops and returns the number stored) | by design or reported | none |
-| `src/data/streaming.rs:371` | `Vec<StreamingDataSource<N>,8>` | pipeline sources | error `BufferFull`, also when `max_sources > 8` | reported | document the hard limit of 8 on `max_sources` |
-| `src/data/streaming.rs:788` | `Vec<ChartInstance,MAX_CHARTS>` | charts | error `BufferFull` | reported | none |
-| `src/data/streaming.rs:93`, `:180` | `memory_threshold` (% of `N`), default 100.0 since `aebde0f` (80.0 at `b097d6c`) | streaming points | default: none refused, a full buffer overwrites its oldest point. A threshold below 100.0 set by the user: error `BufferFull` once the fill is above it; the buffer stops at `floor(threshold / 100 * N) + 1` points (at most `N`) and keeps the oldest data | the hidden limit of the 80 % default was real at `b097d6c`; **fixed** by `aebde0f`. A lower threshold is the user's choice and is reported | none |
-| `src/data/bounds.rs:293`, `streaming.rs:1164`, `series.rs:756`, `:763` | `Vec<_,8>`, `<_,10>`, `<_,3>` | test data | test only | no truncation | none |
-| `.min(..)` in `aggregation.rs:503-664`, `series.rs:95`, `ring_buffer.rs:666` | clamps to a length (`series.rs:95`: the label capacity above) | indices, window sizes | no stored points are cut off (`ring_buffer.rs:162`, `:164` are float minimums) | no truncation | none |
+| `src/data/series.rs:93-100`, `:111` | `heapless::String<32>` from `truncated_label` | `StaticDataSeries` label (also through `MultiSeries::push_series`) | silent: cut to at most 32 bytes on a character boundary | documented truncation | a fallible setter, if callers must know (API addition) |
+| `src/data/series.rs:553` | `heapless::String<32>` | `SlidingWindowSeries` label | same as above | documented truncation | same as above |
+| `src/data/series.rs:681`, `:682` | `let _ = vec.extend_from_slice` in `DataSeries::iter`, `heapless::Vec<T,N>` | the two halves of the window | cannot overflow: together at most `N` points | no truncation | none |
+| `src/data/series.rs:544`, `:595` | `SlidingWindowSeries<T,N>` and its `push` | window points | overwrites the oldest point; `N == 0` stores nothing | by design (sliding window) | none |
+| `src/data/series.rs:151`, `:156` | `StaticDataSeries<T,N>`: `push`, `extend` | points | error `BufferFull`; `extend` keeps what it added before the error | reported | none |
+| `src/data/series.rs:425` | `Vec<_,SERIES>` | series of `MultiSeries` | `add_series`, `push_series`: error `BufferFull` | reported | none |
+| `src/data/aggregation.rs:565`, `:624`, `:718`, `:775` | caller-chosen `N` of the output series: `aggregate_into`, `downsample_lttb_into`, `downsample_uniform_into`, `copy_into` | aggregated, downsampled or copied points | error `BufferFull`; the output keeps what was written before the error | reported | none |
+| `src/data/ring_buffer.rs:455`, `:558` | `RingBuffer<T,N>`: `push`, `push_point` (both through `store`), `extend` | points | by `overflow_mode`: overwrites the oldest, or `Reject` (`push`: error `BufferFull`; `extend`: stops and returns the number stored). `N == 0`: a push errors and `extend` returns 0 | by design or reported | none |
+| `src/data/streaming.rs:496` | `Vec<StreamingDataSource<N>,8>` | pipeline sources | `add_source`, `add_source_with`: error `BufferFull`, also when `max_sources > 8` | reported; the limit of 8 is documented on `max_sources` | none |
+| `src/data/streaming.rs:968` | `Vec<ChartInstance,MAX_CHARTS>` | charts | `add_chart`: error `BufferFull` | reported | none |
+| `src/data/streaming.rs:52`, `:143`, `:249` | `memory_threshold` (% of `N`), default 100.0 | streaming points | default: none refused, a full buffer overwrites its oldest point. A threshold from 0 to below 100.0 set by the user: error `BufferFull` once the fill is above it; the buffer stops at `floor(threshold / 100 * N) + 1` points (at most `N`) and keeps the oldest data | reported; a lower threshold is the user's choice | none |
+| `src/data/streaming.rs:21`, `:138` | `StreamingConfig::buffer_capacity`, default 100 | nothing | stored, never read: the capacity of `UnifiedStreamingBuffer<N>` is `N` | no truncation by this value; documented as having no effect | remove or use it in a breaking release |
+| `src/data/bounds.rs:424`, `streaming.rs:1368`, `series.rs:765`, `:772` | `Vec<_,8>`, `<_,10>`, `<_,3>`, `<_,3>` | test data | test only | no truncation | none |
+| `.min(..)` at `aggregation.rs:602`, `:675`, `:677`, `:691`, `:693`, `:764`, `:766`, `series.rs:95`, `ring_buffer.rs:315`, `:846`, `:854` | clamps to a length (`series.rs:95`: the label capacity above; `ring_buffer.rs:846`: the window of `moving_average`) | indices, window sizes | no stored points are cut off | no truncation | none |
 
 At `b097d6c` the limit was real: with the default of 80.0 and `N = 256`, a
 `UnifiedStreamingBuffer` accepted 205 points and rejected the rest, so it never
@@ -465,7 +466,32 @@ accepted and a full window, so it does run the eviction path. A threshold below
 100.0 set by the user with `with_memory_threshold` or the `memory_threshold`
 field still gives the `BufferFull` error; `StreamingDataSource` offers no way to
 set one. The `streambuffer` scenario sets the threshold to 101 %, which evicts,
-as the default now does.
+as the default now does. This paragraph is the record of that change.
+
+### Hits that have no row
+
+The greps for `heapless|push|..` and `.min(` also match lines that hold no
+fixed capacity of their own:
+
+- comments and doc comments, `use` lines, and test code (everything from the
+  first `#[cfg(test)]` of a file) other than the test arrays and vectors above;
+- types, `impl` blocks, functions and iterators whose capacity is the caller's
+  own const generic (`N`, `M`, `SERIES`, `POINTS`, `MAX_CHARTS`), and `const fn`;
+- `push` calls whose error goes to the caller (`?`, `map_err`, or as the result
+  of the calling function), and calls of the `push` methods that the rows above
+  or the paragraph below cover;
+- `.min(..)` and `.take()` that act on values, not on a number of stored points:
+  float or integer-key minimums (`aggregation.rs:960`, `:974`, `:1262`,
+  `ring_buffer.rs:201`, `:203`, `bounds.rs:283`), exponent limits
+  (`ring_buffer.rs:992`, `:996`) and `Option::take` (`ring_buffer.rs:596`,
+  `:660`);
+- the other named constants (`HARDWARE_FLOAT`, `MIN_RELIABLE_AREA`, the bit
+  widths in `window_mean`), which are not capacities.
+
+Capacities that `src/data/` takes from other files are outside this audit:
+`ManagedSlidingWindow<Point2D,N>` (`src/memory.rs`, caller's `N`) holds the
+streaming points, and the `StreamingAnimator` (`src/animation.rs`) inside
+`StreamingDataPipeline` gets no data.
 
 ### Grep commands
 
@@ -475,10 +501,11 @@ with reading the files, give the second.
 ```sh
 grep -rnE 'heapless::(Vec|String|Deque|FnvIndexMap|IndexMap)<[^>]*, *[0-9]+>' src/data/
 grep -rnE 'let _ = .*\.push\(|\.push\(.*\)\.ok\(\)' src/data/
-grep -rnE '\[[^];]+; *[0-9]+\]' src/data/
+grep -rnE '; *[A-Za-z0-9_]+\]' src/data/
 grep -rnE 'heapless|\.take\(|\.min\(|push|insert\(|extend|from_slice|collect|MAX_|const ' src/data/
-grep -rnE 'heapless::(Vec|String|Deque|FnvIndexMap|IndexMap)<[^>]*, *[0-9]+>|(Vec|String|Deque)<[^>]*, *([0-9]+|[A-Z_]{2,})>|(Vec|String|Deque)::<[^>]*, *[0-9]+>|\[[^]]*; *[A-Za-z_0-9]+\]|\.take\([0-9]|\.truncate\(|push_str|extend_from_slice|write!' src/data/
+grep -rnE '(Vec|String|Deque)(::)?<[^>]*, *([0-9]+|[A-Z_]{2,})>|; *[^];]+\]|\.take\([0-9]|\.truncate\(|push_str|extend_from_slice|write!' src/data/
 grep -rnE '\.min\(|\.take\(' src/data/
+grep -rnE 'const [A-Z0-9_]+: *(usize|u[0-9]+)|capacity|memory_threshold' src/data/
 ```
 
 ## What comes next
