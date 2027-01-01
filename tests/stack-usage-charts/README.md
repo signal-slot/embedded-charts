@@ -4,8 +4,7 @@ Measures, without a board, how much stack embedded-charts needs to draw the
 chart types that `tests/stack-usage` (the line/bar/pie replica of the
 FRDM-MCXA153 board harness) does not cover. It is a sibling crate with the
 same method, so the numbers compare with the board table in
-`tests/stack-usage/README.md`. These are the "before" numbers for the later
-stack fixes.
+`tests/stack-usage/README.md`.
 
 ```sh
 scripts/stack_usage_charts.sh              # build, run, print the table
@@ -19,8 +18,8 @@ scripts/stack_usage_charts.sh --target thumbv6m-none-eabi  # ARMv6-M code
 The stack values recorded for this crate and the reference values of
 `scripts/stack_usage.sh` are for stable Rust. With 1.88.0 the scenarios run
 but use different amounts of stack; `stack_usage.sh` then exits 1, because
-line32 (3736 bytes measured, reference 3700) and pie5 (3616 measured,
-reference 3424) are above their references.
+bar6 (2560 bytes measured, reference 2352) is above its reference (commit
+`18bdcf4c`).
 
 `--backend` takes `floating-point` (the default), `fixed-point`, `integer-math`,
 `cordic-math` or `libm-math`; it builds the crate with the matching crate
@@ -138,8 +137,9 @@ Notes:
   `legendnew` and the rows from `gaugezones8` to `dashboard2x2panel` run in an
   image of their own (a cargo feature with the scenario's name), and `--frames` does
   not list the frames of these images. With the three grid scenarios in one
-  image their rows were 1136 to 1984 bytes higher on stable (696 to 1432 with
-  1.88.0), because LTO inlines the chart code differently.
+  image (commit `18bdcf4c`) their rows are 44 to 120 bytes higher with rustc
+  1.101.0, and from 684 bytes lower to 96 higher with 1.88.0, than in their own
+  images, because LTO inlines the chart code differently.
 - The dashboard scenario uses `SimpleDashboard`, which only computes
   viewports and needs no allocator. The `DrawTargetWrapper`/panel types in
   `src/dashboard/panel.rs` and `panel_simple.rs` use `Box` and are not
@@ -163,19 +163,19 @@ SysTick is off. Painting measures the stack the run used, not a static bound.
 
 ## Grid and in-place stacked rows
 
-Measured with `scripts/stack_usage_charts.sh` on main at `b68169e` with these
-scenarios added, floating-point backend, QEMU 8.2.2 (`mps2-an505`). These are
-figures from QEMU, not from a board.
+Measured with `scripts/stack_usage_charts.sh` on main at `18bdcf4c`,
+floating-point backend, QEMU 8.2.2 (`mps2-an505`). These are figures from QEMU,
+not from a board.
 
-| Scenario | rustc 1.100.1 | rustc 1.88.0 | Frame FNV-1a | Lit pixels |
+| Scenario | rustc 1.101.0 | rustc 1.88.0 | Frame FNV-1a | Lit pixels |
 |---|---:|---:|---|---:|
-| `linetickgrid` | 3864 | 4312 | dca69d28 | 1362 |
-| `linedatagrid` | 3864 | 4312 | 0b725ff0 | 1606 |
-| `scattertickgrid` | 3920 | 4736 | b5a3758c | 1242 |
+| `linetickgrid` | 4792 | 4848 | dca69d28 | 1362 |
+| `linedatagrid` | 4792 | 4848 | 0b725ff0 | 1606 |
+| `scattertickgrid` | 4824 | 4896 | b5a3758c | 1242 |
 | `stackedbarinplace` | 17496 | 17372 | 09515dbc | 2412 |
-| `stackedlineinplace` | 18072 | 18024 | 06baf102 | 3837 |
+| `stackedlineinplace` | 18200 | 18200 | 06baf102 | 3837 |
 | *Setup before the draw call, bars* | 19524 | 19532 | | |
-| *Setup before the draw call, lines* | 19828 | 19820 | | |
+| *Setup before the draw call, lines* | 19948 | 19948 | | |
 
 ## Drawing through `PanelTarget`
 
@@ -184,23 +184,23 @@ so the difference between the two is what the wrapper adds in stack. Both run
 in an image of their own. Compare `curve16panel` with `curve16own` and
 `dashboard2x2panel` with `dashboard2x2own`, not with `curve16` and
 `dashboard2x2`: those share the main image, where LTO inlines the chart code
-differently (`curve16` is 176 bytes above `curve16own`, more than the wrapper
-adds).
+differently (`curve16` is 16 bytes below `curve16own`, and `dashboard2x2` 88
+below `dashboard2x2own`).
 
-Measured with `scripts/stack_usage_charts.sh` on main at `7b66814` with these
-scenarios added, rustc 1.101.0, QEMU 8.2.2 (`mps2-an505`). These are figures
-from QEMU, not from a board. Peak stack in bytes:
+Measured with `scripts/stack_usage_charts.sh` on main at `18bdcf4c`, rustc
+1.101.0, QEMU 8.2.2 (`mps2-an505`). These are figures from QEMU, not from a
+board. Peak stack in bytes:
 
 | Scenario | floating-point | libm-math | fixed-point | integer-math | cordic-math | Frame FNV-1a |
 |---|---:|---:|---:|---:|---:|---|
-| `line32` | 3644 | 3644 | 3644 | 3644 | 3644 | 0072c9ca |
-| `line32panel` | 3748 | 3748 | 3748 | 3748 | 3748 | 0072c9ca |
-| `curve16own` | 5068 | 5068 | 5068 | 5068 | 5068 | 30965fd5 |
-| `curve16panel` | 5156 | 5156 | 5156 | 5156 | 5156 | 30965fd5 |
+| `line32` | 2708 | 2708 | 2708 | 2708 | 2708 | 0072c9ca |
+| `line32panel` | 2812 | 2812 | 2812 | 2812 | 2812 | 0072c9ca |
+| `curve16own` | 5060 | 5060 | 5060 | 5060 | 5060 | 30965fd5 |
+| `curve16panel` | 5180 | 5180 | 5180 | 5180 | 5180 | 30965fd5 |
 | `dashboard2x2own` | 4996 | 4996 | 4972 | 4996 | 4964 | 918a1b9a, cordic-math 5a2a927a |
 | `dashboard2x2panel` | 5076 | 5076 | 5060 | 5076 | 5052 | 918a1b9a, cordic-math 5a2a927a |
 
-The wrapper adds 104 bytes to the line chart, 88 to the curve and 80 to 88 to
+The wrapper adds 104 bytes to the line chart, 120 to the curve and 80 to 88 to
 the dashboard. The frame buffer has no `fill_solid` of its own, so the joined
 runs reach it through the default of `DrawTarget`; a display driver with its
 own `fill_solid` puts other code, and another amount of stack, below the
@@ -208,33 +208,39 @@ wrapper.
 
 ## Baseline
 
-Measured on the commit that adds this crate (main at `657d6a5`), rustc
-1.100.1, embedded-graphics 0.8.2, QEMU 8.2.2:
+The scenarios of the main image, measured on main at `18bdcf4c`, rustc
+1.101.0, embedded-graphics 0.8.2, QEMU 8.2.2:
 
 | Scenario | Peak stack (bytes) | Frame FNV-1a | Lit pixels |
 |---|---:|---|---:|
-| gauge | 1644 | b08b2c61 | 677 |
-| scatter32 | 7612 | b612c3a6 | 160 |
-| stackedbar3x6 | 36420 | 09515dbc | 2412 |
-| stackedline3x16 | 53732 | af272d05 | 3916 |
-| curve16 | 7068 | 9f2f929b | 266 |
-| heatmap8x4 | 616 | b6116325 | 256 |
-| boxplot5 | 464 | 88214740 | 712 |
-| errorbars8 | 4388 | 94d7cbc6 | 249 |
-| legendaxesgrid | 4796 | cd32200d | 771 |
-| dashboard2x2 | 7884 | 918a1b9a | 1100 |
+| gauge | 2596 | b08b2c61 | 677 |
+| scatter32 | 3840 | b612c3a6 | 160 |
+| stackedbar3x6 | 36564 | 09515dbc | 2412 |
+| stackedline3x16 | 36788 | 06baf102 | 3837 |
+| curve16 | 5044 | 30965fd5 | 230 |
+| heatmap8x4 | 552 | b6116325 | 256 |
+| boxplot5 | 592 | 88214740 | 712 |
+| errorbars8 | 4772 | 94d7cbc6 | 249 |
+| legendaxesgrid | 5176 | cd32200d | 771 |
+| dashboard2x2 | 4908 | 918a1b9a | 1100 |
+
+Two pictures differ from those of the commit that added this crate (`abb5b93f`):
+
+- `curve16`: `fefcf473` changed the cubic spline, the default interpolation
+  (9f2f929b, 266 lit pixels before).
+- `stackedline3x16`: `d570e76e` ended the area fill on the last row of the
+  plot, and `b097d6cc` then filled it up to the last column (af272d05, 3916 lit
+  pixels before).
 
 `size_of`: `StaticDataSeries<Point2D, 256>` 2092, `StackedData<Point2D, 256>`
 17052, `GaugeChart` 492, `ScatterChart` 1064, `CurveChart` 1020,
 `HeatmapChart` 112, `BoxPlotChart` 124, `ErrorBarRenderer` 48.
 
 Reading the table: gauge, heatmap and box plot are small in stack (their cost
-is draw calls, see the draw-call tests). Scatter (7.6 KiB), curve (7.1 KiB),
-legend+axes+grid (5.0 KiB, almost all the line chart) and error bars
-(4.4 KiB, again the line underneath) are in the range of the board's line
-chart less its `bounds()` clone. The stacked charts are dominated by the
-`StackedData` value itself and, for lines, by a second 17 KiB temporary
-(`--frames`: `stacked_data` 19216, `draw_stacked_bars` 17168,
-`draw_stacked_lines` 34480). The largest library frames are
-`LineChart::draw_smoothed` (12512, used by the curve chart's base line chart
-path) and `ScatterChart::draw_with_collisions` (10432).
+is draw calls, see the draw-call tests). Legend+axes+grid (5.1 KiB, of which
+the plain line chart, `partsplain`, takes 3.7 KiB), curve (4.9 KiB), error bars
+(4.7 KiB, with the line chart underneath) and scatter (3.8 KiB) follow. The
+stacked charts are dominated by the `StackedData` value itself
+(`--frames`: `stacked_data` 19224, `draw_stacked_lines` 17528,
+`draw_stacked_bars` 17304). The largest library frames in the main image are
+`ScatterChart::draw_with_collisions` (4304) and `curve::draw_sized` (2144).
