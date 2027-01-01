@@ -221,11 +221,13 @@ the M0 kernel.
 With the M0 sin/cos fix (above), `k_sin`/`k_cos` with `on` should now give the
 correct result. Still judge these runs for correctness, not only by cycles:
 
-- Compare the result against the `off` baseline (`Math::sin`/`Math::cos`,
-  micromath) or the host generic reference, and apply the correctness rule in
-  section 5 before looking at cycles.
-- Do not treat an fnv mismatch on these runs as a firmware fault. The firmware
-  hashes what the library returned. A mismatch is the library's wrong output.
+- The fnv values of `on` and `off` differ legitimately, so comparing them shows
+  nothing. `hardware/kernel-reference` (section 3) tells whether the board
+  computed what the host computed, which is no proof of accuracy. For accuracy,
+  run the host tests `cargo test --lib kernel_tests` in the repository root.
+  Apply the correctness rule in section 5 before looking at cycles.
+- Do not treat an fnv that differs between `on` and `off` as a firmware fault.
+  A `DIFF` of the reference check is a finding to investigate.
 - A speed gain on `k_sin`/`k_cos` with `on` does not count for the
   optimization while the output is wrong.
 
@@ -383,7 +385,9 @@ it is good.
 ### Checking the log against the host
 
 `hardware/kernel-reference` is a host program that compares the `RUN scn=...`
-lines of a saved log (kernels and charts) with what the host computes. Run it on
+lines of a saved log (kernels and charts) with what the host computes. Without
+`check` it prints the expected line of each kernel scenario (`k_sqrt`, `k_sin`,
+`k_cos`, `k_line`, `k_rect`) and switch value. Run `check` on
 each board's log after the session, before you use the numbers, and again after
 any rerun. It needs no board. Use a checkout of the same commit as the flashed
 firmware, built with the default `floating-point` backend. It takes one board
@@ -391,6 +395,8 @@ and one log at a time:
 
 ```sh
 cd hardware/kernel-reference
+cargo run --release -- frdm-mcxa153             # expected lines
+cargo run --release -- m5stack-core-basic
 cargo run --release -- frdm-mcxa153 check frdm.log
 cargo run --release -- m5stack-core-basic check m5.log
 cargo run --release -- --help
@@ -401,7 +407,10 @@ cargo run --release -- --help
 It fails on `ERR`, `PANIC` and `HARDFAULT` lines, on a block with lost runs (no
 `END n=<n>`, another number of `RUN` lines or a gap in `i=`), and on a scenario
 or switch value of section 3 that the log does not contain. An `ERR` that
-answered a mistyped command fails it too: you decide what that means. For a log
+answered a mistyped command fails it too: you decide what that means. It also
+fails on a NUL byte after the first `READY` line (in a log without one, on any
+NUL byte) and on a `READY` line with another backend than `floating-point`.
+Check the log as saved, not a copy with the NUL bytes removed. For a log
 of only part of the session, add `--partial`:
 
 ```sh
@@ -590,8 +599,12 @@ per-board lines and for the "Both boards" lines, which repeat the notes:
   `platform=math`, at most 1 px apart per primitive. The log does not hold the
   pixels, the M5 does not draw these kernels on the panel with `renderer=none`,
   and no script here compares them (`hardware/m5stack-pixels` compares the
-  charts only). Until you have compared them by some other means, record the
-  correctness as unproven.
+  charts only). A comparison made on the host, not on a board, at commit
+  `8e94011` found that every M5 variant of `k_line` and `k_rect` draws the same
+  pixels in the same order. A board checksum equal to the one
+  `hardware/kernel-reference` prints shows the same drawing; a different one
+  still needs investigation, and until you have compared the board's pixels by
+  some other means, record the correctness as unproven.
 
 **How the script reads this guide:**
 
