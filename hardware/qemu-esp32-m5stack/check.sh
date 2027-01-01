@@ -4,16 +4,15 @@
 # `hardware/run.sh check m5stack-core-basic`. An emulator pass only; see
 # README.md.
 #
-#   QEMU_XTENSA=<qemu-system-xtensa> check.sh [--patched]
+#   QEMU_XTENSA=<qemu-system-xtensa> check.sh
 #   QEMU_XTENSA=<qemu-system-xtensa> check.sh --image <flash-image>
 #   check.sh --log <serial-log>
 #
-#   --patched  apply esp-hal-1.3.patch to the copy before building
 #   --image    boot a ready flash image instead of building one
 #   --log      only judge a saved serial log; builds the host reference only
 #
 # Exit status: 0 pass, 1 the check failed, 2 it could not run (usage, missing
-# tool, patch or build failure).
+# tool or build failure).
 #
 # Environment: QEMU_XTENSA (required to boot), BOOT_TIMEOUT (seconds until
 # READY, 60), CMD_TIMEOUT (seconds until END after `std`, 120), ESP_EXPORT
@@ -28,7 +27,6 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 out=$here/target
-patch=$here/esp-hal-1.3.patch
 board=m5stack-core-basic
 
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-60}
@@ -72,11 +70,10 @@ verdict() {
 
 # --------------------------------------------------------------------- build
 
-# Copies what the firmware build needs into $out/<variant>/tree and leaves the
-# flash image in $out/<variant>/fw.bin.
+# Copies what the firmware build needs into $out/stock/tree and leaves the
+# flash image in $out/stock/fw.bin.
 build() {
-    local variant=$1 dir tree crate elf
-    dir=$out/$variant
+    local dir=$out/stock tree crate elf
     tree=$dir/tree
     crate=$tree/hardware/$board
 
@@ -95,20 +92,7 @@ build() {
             hardware/chart-bench "hardware/$board" |
         tar --null -T - -cf -) | tar -xf - -C "$tree"
 
-    if [ "$variant" = patched ]; then
-        # The ceiling keeps git from finding this repository above the copy,
-        # where `git apply` would skip the paths without an error.
-        if (cd "$tree" && GIT_CEILING_DIRECTORIES=$dir git apply "$patch" 2>"$dir/apply.err"); then
-            say "applied ${patch##*/}"
-        elif (cd "$tree" && GIT_CEILING_DIRECTORIES=$dir git apply --reverse --check "$patch" 2>/dev/null); then
-            say "the firmware crate already has ${patch##*/}; building it as it is"
-        else
-            cat "$dir/apply.err" >&2
-            die "${patch##*/} no longer applies"
-        fi
-    fi
-
-    say "building $variant firmware with $(rustc "+$ESP_TOOLCHAIN" -V), $(
+    say "building the firmware with $(rustc "+$ESP_TOOLCHAIN" -V), $(
         awk '$0 == "name = \"esp-hal\"" { getline; gsub(/"/, ""); print "esp-hal " $3 }' \
             "$crate/Cargo.lock"
     )"
@@ -202,7 +186,6 @@ image=
 judge=
 while [ $# -gt 0 ]; do
     case $1 in
-    --patched) variant=patched ;;
     --image)
         [ $# -ge 2 ] || die "--image needs a file"
         image=$2
@@ -246,7 +229,7 @@ if [ -n "$image" ]; then
     cp "$image" "$out/image/fw.bin"
     variant=image
 else
-    build "$variant"
+    build
 fi
 
 boot "$out/$variant"
