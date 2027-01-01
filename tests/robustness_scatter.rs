@@ -632,14 +632,15 @@ fn bubble_sizes(ys: [f32; 3]) -> [u32; 3] {
         .draw(&series_from(&pts), chart.config(), viewport, &mut display)
         .unwrap();
     display.0.map(|range| {
-        let (left, right) = range.expect("a marker in every third");
+        let (left, right, _) = range.expect("a marker in every third");
         (right - left + 1) as u32
     })
 }
 
-/// The leftmost and rightmost pixel drawn in each third of 360 pixels.
+/// The leftmost and rightmost pixel drawn in each third of 360 pixels, and the
+/// colour of the last one.
 #[cfg(any(feature = "floating-point", feature = "libm-math"))]
-struct Columns([Option<(i32, i32)>; 3]);
+struct Columns([Option<(i32, i32, Rgb565)>; 3]);
 
 #[cfg(any(feature = "floating-point", feature = "libm-math"))]
 impl embedded_graphics::geometry::OriginDimensions for Columns {
@@ -657,11 +658,12 @@ impl embedded_graphics::draw_target::DrawTarget for Columns {
     where
         I: IntoIterator<Item = embedded_graphics::Pixel<Rgb565>>,
     {
-        for embedded_graphics::Pixel(p, _) in pixels {
+        for embedded_graphics::Pixel(p, color) in pixels {
             let column = (p.x / 120).clamp(0, 2) as usize;
-            let (left, right) = self.0[column].get_or_insert((p.x, p.x));
+            let (left, right, last) = self.0[column].get_or_insert((p.x, p.x, color));
             *left = (*left).min(p.x);
             *right = (*right).max(p.x);
+            *last = color;
         }
         Ok(())
     }
@@ -672,4 +674,40 @@ impl embedded_graphics::draw_target::DrawTarget for Columns {
 fn regression_bubble_sizes_over_the_whole_f32_range() {
     assert_eq!(bubble_sizes([0.0, 50.0, 100.0]), [4, 22, 40]);
     assert_eq!(bubble_sizes([f32::MIN, 0.0, f32::MAX]), [4, 22, 40]);
+}
+
+/// The colour drawn in each third of 360 pixels, from left to right, for three
+/// points with these y values and `ValueBased` colours.
+#[cfg(any(feature = "floating-point", feature = "libm-math"))]
+fn value_colors(ys: [f32; 3]) -> [Rgb565; 3] {
+    let mut colors = heapless::Vec::new();
+    colors
+        .extend_from_slice(&[Rgb565::RED, Rgb565::GREEN, Rgb565::BLUE])
+        .unwrap();
+    let chart = ScatterChart::<Rgb565>::builder()
+        .point_shape(PointShape::Square)
+        .with_color_mapping(ColorMapping {
+            strategy: ColorMappingStrategy::ValueBased,
+            colors,
+        })
+        .margins(Margins::all(30))
+        .build()
+        .unwrap();
+    let pts = [0, 1, 2].map(|i| Point2D::new(i as f32, ys[i]));
+    let viewport = Rectangle::new(Point::zero(), Size::new_equal(360));
+    let mut display = Columns([None; 3]);
+    chart
+        .draw(&series_from(&pts), chart.config(), viewport, &mut display)
+        .unwrap();
+    display
+        .0
+        .map(|drawn| drawn.expect("a marker in every third").2)
+}
+
+#[cfg(any(feature = "floating-point", feature = "libm-math"))]
+#[test]
+fn regression_value_colors_over_the_whole_f32_range() {
+    let expected = [Rgb565::RED, Rgb565::GREEN, Rgb565::BLUE];
+    assert_eq!(value_colors([0.0, 50.0, 100.0]), expected);
+    assert_eq!(value_colors([f32::MIN, 0.0, f32::MAX]), expected);
 }
