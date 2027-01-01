@@ -213,7 +213,9 @@ impl MathBackend<f32> for LibmBackend {
 /// - `to_radians` and `to_degrees` are rounded to nearest: within 0.51 steps
 ///   (0.000008) of the exact product for every value the type holds. Above about
 ///   571.9 radians the degrees do not fit and saturate.
-/// - `ln` and `log10` give -100 for zero and below.
+/// - `ln` and `log10` are within 0.0000077 (just over half a step, measured
+///   0.00000764) for every positive value the type holds. They give -100 for
+///   zero and below.
 #[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
 pub struct FixedPointBackend;
 
@@ -275,38 +277,16 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
 
     #[inline]
     fn ln(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        type F = fixed::types::I16F16;
-        if x <= F::ZERO {
-            return F::from_num(-100.0); // Approximate -infinity
-        }
-
-        // Range reduction: x = m * 2^k with m in [1, 2), so
-        // ln(x) = k * ln(2) + ln(m). |k| <= 16, so nothing overflows.
-        let bits = x.to_bits();
-        let msb = 31 - bits.leading_zeros() as i32;
-        let k = msb - F::FRAC_NBITS as i32;
-        let m = F::from_bits(if k >= 0 { bits >> k } else { bits << -k });
-
-        // ln(m) = 2 * atanh(s) = 2 * (s + s^3/3 + s^5/5 + s^7/7 + ...)
-        // with s = (m - 1) / (m + 1) in [0, 1/3).
-        let s = (m - F::ONE) / (m + F::ONE);
-        let s2 = s * s;
-        let series = F::ONE + s2 * (F::ONE / 3 + s2 * (F::ONE / 5 + s2 / 7));
-        let ln_m = s * series * 2;
-
-        F::LN_2 * k + ln_m
+        // ln(x) = log2(x) * ln(2)
+        const LN_2_Q30: i64 = 744_261_118;
+        i16f16_log(x, LN_2_Q30)
     }
 
     #[inline]
     fn log10(&self, x: fixed::types::I16F16) -> fixed::types::I16F16 {
-        if x <= fixed::types::I16F16::ZERO {
-            return fixed::types::I16F16::from_num(-100.0); // Approximate -infinity
-        }
-
-        // log10(x) = ln(x) / ln(10)
-        let ln_x = self.ln(x);
-        let ln_10 = fixed::types::I16F16::from_num(core::f32::consts::LN_10); // ln(10)
-        ln_x / ln_10
+        // log10(x) = log2(x) * log10(2)
+        const LOG10_2_Q30: i64 = 323_228_497;
+        i16f16_log(x, LOG10_2_Q30)
     }
 
     #[inline]
@@ -358,6 +338,19 @@ impl MathBackend<fixed::types::I16F16> for FixedPointBackend {
         );
         fixed::types::I16F16::from_bits(round_shift(angle, 14) as i32)
     }
+}
+
+/// `factor * log2(x)` for an `I16F16`, `factor` having 30 fraction bits and
+/// being at most 1; -100 for `x <= 0`.
+#[cfg(any(feature = "fixed-point", feature = "cordic-math"))]
+fn i16f16_log(x: fixed::types::I16F16, factor: i64) -> fixed::types::I16F16 {
+    if x <= fixed::types::I16F16::ZERO {
+        return fixed::types::I16F16::from_num(-100.0); // Approximate -infinity
+    }
+    // The raw bits are x * 2^16. |log2(x)| <= 16, so the product has 56
+    // fraction bits and stays below 2^60. It is rounded only once.
+    let log2 = log2_q26(x.to_bits() as u32) - (16 << 26);
+    fixed::types::I16F16::from_bits(round_shift(log2 * factor, 40) as i32)
 }
 
 /// An `I16F16` angle in radians with 28 fraction bits, as [`sin_q30`] takes it.
