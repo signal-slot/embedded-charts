@@ -27,6 +27,36 @@ fn gradient_position(n: u32, d: u32) -> f32 {
     }
 }
 
+/// Offset of `area` in `bounds`, which contains it.
+fn offset_in(area: &Rectangle, bounds: &Rectangle) -> (u32, u32) {
+    let offset = |at: i32, from: i32| (i64::from(at) - i64::from(from)).max(0) as u32;
+    (
+        offset(area.top_left.x, bounds.top_left.x),
+        offset(area.top_left.y, bounds.top_left.y),
+    )
+}
+
+/// The part of `area` that `target` can show, `None` if there is none.
+///
+/// A gradient or pattern fill hands over every pixel of its area, so a shape
+/// much larger than the display would keep it busy with pixels that are not
+/// there. The last `i32` column and row are left out: embedded-graphics adds
+/// the size of a rectangle to its corner in `i32`.
+fn visible_part<D: DrawTarget>(area: &Rectangle, target: &D) -> Option<Rectangle> {
+    let bounds = target.bounding_box();
+    let clip = |start: i32, len: u32, low: i32, extent: u32| {
+        let end = (i64::from(start) + i64::from(len))
+            .min(i64::from(low) + i64::from(extent))
+            .min(i64::from(i32::MAX));
+        let start = start.max(low);
+        (i64::from(start) < end).then(|| (start, (end - i64::from(start)) as u32))
+    };
+    let (at, size) = (area.top_left, area.size);
+    let (x, width) = clip(at.x, size.width, bounds.top_left.x, bounds.size.width)?;
+    let (y, height) = clip(at.y, size.height, bounds.top_left.y, bounds.size.height)?;
+    Some(Rectangle::new(Point::new(x, y), Size::new(width, height)))
+}
+
 /// Fill `area` with one `fill_contiguous` call per row.
 ///
 /// `color_at` gets coordinates relative to `bounds`, which contains `area`. It is
@@ -43,8 +73,7 @@ where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
-    let offset = area.top_left - bounds.top_left;
-    let (left, top) = (offset.x.max(0) as u32, offset.y.max(0) as u32);
+    let (left, top) = offset_in(area, bounds);
     for row in 0..area.size.height {
         let y = (top + row) / step * step;
         let mut color = None;
@@ -93,7 +122,7 @@ impl LinearSpan {
         if area.is_zero_sized() {
             return Ok(());
         }
-        let left = (area.top_left.x - self.bounds.top_left.x).max(0) as u32;
+        let (left, _) = offset_in(area, &self.bounds);
         for column in 0..area.size.width {
             let t = gradient_position(left + column, self.bounds.size.width - 1);
             if let Some(color) = color_at(t) {
@@ -125,7 +154,7 @@ impl LinearSpan {
         }
         // Not empty, because it contains `area`.
         let Size { width, height } = self.bounds.size;
-        let diagonal = width - 1 + (height - 1);
+        let diagonal = (width - 1).saturating_add(height - 1);
         match self.direction {
             GradientDirection::Horizontal => fill_rows(
                 area,
@@ -135,7 +164,7 @@ impl LinearSpan {
                 target,
             ),
             GradientDirection::Vertical => {
-                let top = (area.top_left.y - self.bounds.top_left.y).max(0) as u32;
+                let (_, top) = offset_in(area, &self.bounds);
                 for row in 0..area.size.height {
                     if let Some(color) = color_at(gradient_position(top + row, height - 1)) {
                         target.fill_solid(
@@ -153,7 +182,7 @@ impl LinearSpan {
                 area,
                 &self.bounds,
                 self.step,
-                |x, y| color_at(gradient_position(x + y, diagonal)),
+                |x, y| color_at(gradient_position(x.saturating_add(y), diagonal)),
                 target,
             ),
             GradientDirection::ReverseDiagonal => fill_rows(
@@ -162,7 +191,7 @@ impl LinearSpan {
                 self.step,
                 |x, y| {
                     color_at(gradient_position(
-                        (width - 1).saturating_sub(x) + y,
+                        (width - 1).saturating_sub(x).saturating_add(y),
                         diagonal,
                     ))
                 },
@@ -175,8 +204,8 @@ impl LinearSpan {
 /// Geometry of a radial gradient that spans `bounds`.
 struct RadialSpan {
     bounds: Rectangle,
-    /// Centre relative to the top-left corner of the bounds
-    center: Point,
+    /// Centre relative to the top-left corner of the bounds, `(x, y)`
+    center: (i64, i64),
     /// Distance from the centre to the farthest corner
     max_dist: f32,
     /// Block size
@@ -186,15 +215,18 @@ struct RadialSpan {
 impl RadialSpan {
     /// `center` is in percent of the bounds, as in `RadialGradient`.
     fn new(bounds: Rectangle, center: Point, step: u32) -> Self {
-        let (width, height) = (bounds.size.width as i32, bounds.size.height as i32);
+        let (width, height) = (i64::from(bounds.size.width), i64::from(bounds.size.height));
         let center = if bounds.size == Size::new(1, 1) {
             // A single pixel has the first colour wherever the centre is.
-            Point::zero()
+            (0, 0)
         } else {
-            Point::new(width * center.x / 100, height * center.y / 100)
+            (
+                width * i64::from(center.x) / 100,
+                height * i64::from(center.y) / 100,
+            )
         };
-        let max_dx = center.x.abs().max((width - center.x).abs()) as f32;
-        let max_dy = center.y.abs().max((height - center.y).abs()) as f32;
+        let max_dx = center.0.abs().max((width - center.0).abs()) as f32;
+        let max_dy = center.1.abs().max((height - center.1).abs()) as f32;
         Self {
             bounds,
             center,
@@ -222,8 +254,8 @@ impl RadialSpan {
             &self.bounds,
             self.step,
             |x, y| {
-                let dx = (x as i32 - self.center.x) as f32;
-                let dy = (y as i32 - self.center.y) as f32;
+                let dx = (i64::from(x) - self.center.0) as f32;
+                let dy = (i64::from(y) - self.center.1) as f32;
                 let dist = (dx * dx + dy * dy).sqrt();
                 color_at((dist / self.max_dist).clamp(0.0, 1.0))
             },
@@ -269,22 +301,29 @@ impl<'a, C: PixelColor> ShapeFill<'a, C> {
         }
     }
 
-    /// Fill a rectangle inside the bounds.
+    /// Fill the part of a rectangle inside the bounds that is on the target.
     fn fill_rect<D>(&self, area: &Rectangle, target: &mut D) -> Result<(), D::Error>
     where
         D: DrawTarget<Color = C>,
     {
-        match self {
-            Self::Linear(gradient, span) => span.fill_rect(area, |t| gradient.color_at(t), target),
-            _ => self.fill_rows(area, target),
+        match (self, visible_part(area, target)) {
+            (_, None) => Ok(()),
+            (Self::Linear(gradient, span), Some(area)) => {
+                span.fill_rect(&area, |t| gradient.color_at(t), target)
+            }
+            (_, Some(area)) => self.fill_rows(&area, target),
         }
     }
 
-    /// Fill an area inside the bounds with one call per row.
+    /// Fill the part of an area inside the bounds that is on the target, with
+    /// one call per row.
     fn fill_rows<D>(&self, area: &Rectangle, target: &mut D) -> Result<(), D::Error>
     where
         D: DrawTarget<Color = C>,
     {
+        let Some(area) = &visible_part(area, target) else {
+            return Ok(());
+        };
         match self {
             Self::Linear(gradient, span) => span.fill_rows(area, |t| gradient.color_at(t), target),
             Self::Radial(gradient, span) => {
@@ -729,6 +768,9 @@ impl ChartRenderer {
     }
 
     /// Draw a filled rectangle
+    ///
+    /// A gradient or pattern spans the whole rectangle, but only the part inside
+    /// the bounding box of the target is handed over, whatever the size.
     pub fn draw_filled_rectangle<C, D>(
         rect: Rectangle,
         fill_style: &FillStyle<C>,
@@ -803,6 +845,13 @@ impl ChartRenderer {
         D: DrawTarget<Color = C>,
     {
         let fill = ShapeFill::new(fill_style, rect);
+        if stroke_style.is_none() {
+            // The same calls as below, without the corner sums of a styled
+            // rectangle, which overflow next to the `i32` limits.
+            return fill
+                .map_or(Ok(()), |fill| fill.fill_rect(&rect, target))
+                .map_err(|_| RenderError::DrawingFailed);
+        }
         rect.into_styled(fill_target_style(stroke_style))
             .draw(&mut FillTarget {
                 target,
@@ -1099,13 +1148,16 @@ impl ChartRenderer {
         if !gradient.is_valid() {
             return Ok(());
         }
+        let Some(area) = visible_part(&rect, target) else {
+            return Ok(());
+        };
 
         LinearSpan {
             bounds: rect,
             direction: gradient.direction(),
             step: 3,
         }
-        .fill_rect(&rect, |t| gradient.interpolated_color_at(t), target)
+        .fill_rect(&area, |t| gradient.interpolated_color_at(t), target)
         .map_err(|_| RenderError::DrawingFailed)
     }
 
@@ -1125,10 +1177,14 @@ impl ChartRenderer {
             return Ok(());
         }
 
+        let Some(area) = visible_part(&rect, target) else {
+            return Ok(());
+        };
+
         // 3x3 blocks of one colour for speed
         RadialSpan::new(rect, gradient.center(), 3)
             .fill_rows(
-                &rect,
+                &area,
                 |t| gradient.interpolated_color_at_distance(t),
                 target,
             )
