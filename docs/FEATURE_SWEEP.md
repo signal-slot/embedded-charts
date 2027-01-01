@@ -37,7 +37,7 @@ floating-point > libm-math > fixed-point > cordic-math > integer-math.
 | `target_sweep.sh` | chart x backend on thumbv7em and riscv32imac | `--quick` | ~1 min quick, ~4 min full |
 | `msrv_sweep.sh` | `cargo +1.88.0 check` per feature set | `--quick` | ~2.5 min quick, ~28 min full |
 | `no_alloc_check.sh` | no feature uses `alloc` | default is the shorter form, `--full` | ~2 min with `--full` |
-| `hardware_check.sh` | two Cortex-M crates under `hardware/` | none | not measured |
+| `hardware_check.sh` | two Cortex-M crates under `hardware/` and the FRDM image size; the ESP32 crate if the esp toolchain is installed | none | not measured |
 | `rustdoc_sweep.sh` | `cargo doc` with `-D warnings`: default, all features, each chart feature alone | `--quick` | under 1 min; exit 0 ok, 1 failed, 2 bad argument |
 | `check_sweep_coverage.sh` | every `Cargo.toml` feature is in the lists of `feature_sweep.sh` or the allowlist | none | about 1 s (builds nothing); exit 0 ok, 1 uncovered/stale/missing backend, 2 setup problem |
 
@@ -213,17 +213,34 @@ removing the use of alloc; do not add it.
 
 Runs `cargo build --release --locked` and `cargo clippy --locked -- -D warnings`
 in `hardware/frdm-mcxa153` (default features and `shield`) and
-`hardware/qemu-an505`. The other crates under `hardware/` are not checked
-directly; the script reports that it skips the ESP32 crate `m5stack-core-basic`,
-which needs the esp toolchain. It takes no flags.
+`hardware/qemu-an505`. It also runs `cargo build --release --locked` (no clippy)
+in the ESP32 crate `hardware/m5stack-core-basic` if `rustup toolchain list` shows
+an `esp` toolchain (install it with espup, see
+[hardware/README.md](../hardware/README.md)). Without it the script prints a
+`SKIP:` line above the summary table, which is not a failure. The other crates
+under `hardware/` have no rows of their own. It takes no flags.
 
 ```sh
 scripts/hardware_check.sh
 ```
 
-Needs the target named in each crate's `.cargo/config.toml` (installed with
-rustup if missing). A failure means a board crate no longer builds against the
-library or has new clippy warnings.
+After each `frdm-mcxa153` build that passes, a `size` row gives the flash size of
+the linked ELF (text + data). This is a link-time figure, not an on-board
+measurement.
+
+- Default image: from rustc 1.100 on, FAIL above 28672 bytes (28 KiB). With an
+  older compiler, or one whose version cannot be read, the row is SKIP.
+- `shield` image: the size is only printed (INFO); it has no limit.
+- The size tool is the first found of `rust-size`, the toolchain's `llvm-size`,
+  `llvm-size` and `arm-none-eabi-size`. If there is none, the script tries
+  `rustup component add llvm-tools`. If there is still none, the row is SKIP, or
+  FAIL when the `CI` environment variable is set.
+- A size that cannot be measured (no ELF, or the size tool fails on it) is FAIL.
+
+For the Cortex-M crates it needs the target named in each crate's
+`.cargo/config.toml` (installed with rustup if missing). A failure means a board
+crate no longer builds against the library, a Cortex-M crate has new clippy
+warnings, or a size row failed.
 
 ## scripts/rustdoc_sweep.sh
 
