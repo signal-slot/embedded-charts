@@ -27,6 +27,8 @@ pub enum Change {
     ResetStats,
     /// Averages the oldest values
     MovingAverage,
+    /// Keeps the bits below the unit of the sum
+    AverageUnit,
     /// Newest first
     Recent,
     /// In time order
@@ -53,6 +55,7 @@ pub const CHANGES: &[Change] = &[
     Change::Clear,
     Change::ResetStats,
     Change::MovingAverage,
+    Change::AverageUnit,
     Change::Recent,
     Change::Downsample,
     Change::Find,
@@ -91,6 +94,35 @@ fn same_bounds(a: Option<Bounds>, b: Option<Bounds>) -> bool {
         (Some(a), Some(b)) => a.iter().zip(&b).all(|(a, b)| same(*a, *b)),
         (a, b) => a.is_none() && b.is_none(),
     }
+}
+
+/// The mean as `RingBuffer::moving_average` and `window_mean` in
+/// `src/data/ring_buffer.rs` document it. No tolerance: the rule gives one
+/// `f32`, which the library must return.
+///
+/// It was the `f32` sum divided by the count until 73a7f9e4. That left the
+/// window (and overflowed), so the library was changed on purpose. Since
+/// 922d55e9 the values are added as integers in units of a fraction of the last
+/// bit of the largest one (1/128 since 2dc4913b). Bits below the unit are cut
+/// off, so 100 next to `f32::MAX` counts as 0, and the mean of `-f32::MAX`,
+/// `f32::MAX` and 100 is 0 and not 33.3. Before rounding that is less than one
+/// unit away from the exact mean.
+fn mean(values: &[f32], cut: bool) -> f32 {
+    if values.iter().any(|v| !v.is_finite()) {
+        // Finite values do not count next to an infinity. A NaN, or infinities
+        // of both signs, give NaN.
+        return values.iter().filter(|v| !v.is_finite()).sum();
+    }
+    let largest = values.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+    let last_bit = f64::from(largest.max(f32::MIN_POSITIVE).to_bits() >> 23) - 150.0;
+    // No unit below the smallest `f32`, of which every value is a multiple.
+    let unit = (last_bit - 7.0).max(-149.0).exp2();
+    let in_units = values.iter().map(|&v| f64::from(v) / unit);
+    // Whole units: below 2^31 each and at most 16 of them, so `f64` adds them
+    // exactly. The quotient is rounded twice, to `f64` and to `f32`; with so
+    // small a count it is never so close to a tie that this matters.
+    let sum: f64 = in_units.map(|v| if cut { v.trunc() } else { v }).sum();
+    (sum / values.len() as f64 * unit) as f32
 }
 
 impl Model {
@@ -224,14 +256,16 @@ impl Model {
 
     fn moving_average(&self, window: usize) -> Option<Point2D> {
         let n = window.min(self.values.len());
-        // Summed in `f32` from the oldest to the newest, before dividing.
         let points: Vec<_> = if self.is(Change::MovingAverage) {
             self.values.iter().copied().take(n).collect()
         } else {
             self.newest(n).collect()
         };
-        let sum = |of: fn(&Point2D) -> f32| points.iter().map(of).fold(0.0f32, |a, b| a + b);
-        (n > 0).then(|| Point2D::new(sum(|p| p.x) / n as f32, sum(|p| p.y) / n as f32))
+        let mean = |of: fn(&Point2D) -> f32| {
+            let values: Vec<f32> = points.iter().map(of).collect();
+            mean(&values, !self.is(Change::AverageUnit))
+        };
+        (n > 0).then(|| Point2D::new(mean(|p| p.x), mean(|p| p.y)))
     }
 
     fn rate_of_change(&self) -> Option<f32> {

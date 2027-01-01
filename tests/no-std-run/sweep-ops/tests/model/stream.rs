@@ -21,6 +21,10 @@ pub enum Change {
     Clear,
     /// Drops the bounds
     Configure,
+    /// Keeps the bounds when `auto_scale` is switched off
+    ScaleOff,
+    /// Waits for the next push when `auto_scale` is switched on
+    ScaleOn,
     /// Keeps the old config
     Reset,
     /// Replaces the newest point
@@ -38,6 +42,8 @@ pub const CHANGES: &[Change] = &[
     Change::PushAt,
     Change::Clear,
     Change::Configure,
+    Change::ScaleOff,
+    Change::ScaleOn,
     Change::Reset,
     Change::Overwrite,
     Change::Threshold,
@@ -138,7 +144,7 @@ impl Model {
         self.total += u64::from(count);
         self.metrics_peak = self.metrics_peak.max(self.used());
         self.memory_peak = self.memory_peak.max(self.used());
-        // Without auto-scaling the bounds are left as they are.
+        // Without auto-scaling there are no bounds, and a push calculates none.
         if self.config.auto_scale {
             let mut fresh = self.scan();
             if let (true, Some(old), Some(new)) = (self.is(Change::Bounds), self.bounds, &mut fresh)
@@ -175,7 +181,17 @@ impl Model {
                 self.memory_peak = peak;
             }
             BufferOp::Configure(config) => {
-                self.config = config;
+                // "When off, `bounds` is `None`: [...] switching this off drops
+                // those there were" (`StreamingConfig::auto_scale`). Switching
+                // it on gives the bounds of the stored points at once. Until
+                // a8759d81 the library kept the last bounds in both cases, as
+                // this model did; that was fixed on purpose.
+                let was_on = std::mem::replace(&mut self.config, config).auto_scale;
+                match (was_on, config.auto_scale) {
+                    (true, false) if !self.is(Change::ScaleOff) => self.bounds = None,
+                    (false, true) if !self.is(Change::ScaleOn) => self.bounds = self.scan(),
+                    _ => {}
+                }
                 if self.is(Change::Configure) {
                     self.bounds = None;
                 }

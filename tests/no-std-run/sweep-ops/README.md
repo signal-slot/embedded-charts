@@ -88,9 +88,18 @@ it is the same in every run and does not depend on other sequences.
 `check.sh`. To prove that the comparison works, each operation and rule of the
 models is also changed once (`CHANGES`), and every such change must be noticed.
 
-Where the documentation is silent, the models follow the library: with
-`auto_scale` off the streaming buffer keeps its last bounds, `clear` keeps the
-peak of the memory statistics, and a removed NaN counts as lying on a NaN bound.
+Two rules changed in the library on purpose, and the models follow them without
+a tolerance:
+
+- `RingBuffer::moving_average` adds the values in units of 1/128 of the last bit
+  of the largest one, cuts off what is below the unit, and rounds the mean to
+  the nearest `f32`. So the mean of `-f32::MAX`, `f32::MAX` and 100 is 0.
+- `UnifiedStreamingBuffer::update_config` drops the bounds when it switches
+  `auto_scale` off and calculates them at once when it switches it on.
+
+Where the documentation is silent, the models follow the library: `clear` keeps
+the peak of the memory statistics, and a removed NaN counts as lying on a NaN
+bound.
 The latency and the update rate are not compared, because the library has no
 clock for them.
 
