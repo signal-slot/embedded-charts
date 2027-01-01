@@ -18,6 +18,7 @@ pub use traits::TickAlignedGrid;
 
 use crate::axes::traits::TickGenerator;
 use crate::error::ChartResult;
+use crate::style::LineStyle;
 use embedded_graphics::{prelude::*, primitives::Rectangle};
 
 /// Main grid renderer that coordinates different grid types
@@ -242,72 +243,69 @@ where
         let y_axis = y_axis.filter(|_| major && visibility.horizontal);
 
         // Draw grid lines aligned with axis ticks
+        let line = &self.style.major.line.line_style;
         if let Some(x_axis) = x_axis {
-            // Draw vertical grid lines at X-axis tick positions
-            let ticks = TickGenerator::__tick_values(
-                x_axis.tick_generator(),
-                x_axis.min(),
-                x_axis.max(),
-                32, // all that the axis draws
-            );
-
-            for (value, _) in ticks {
-                let x_pos = x_axis.transform_value(value, viewport);
-                if x_pos >= viewport.top_left.x
-                    && x_pos <= crate::axes::linear::end(viewport.top_left.x, viewport.size.width)
-                {
-                    let start = Point::new(x_pos, viewport.top_left.y);
-                    let end = Point::new(
-                        x_pos,
-                        crate::axes::linear::end(viewport.top_left.y, viewport.size.height),
-                    );
-
-                    // Goes through the renderer so the pattern is honoured;
-                    // its solid arm keeps the fill fast path.
-                    traits::DefaultGridRenderer.draw_straight_line(
-                        start,
-                        end,
-                        &self.style.major.line.line_style,
-                        target,
-                    )?;
-                }
-            }
+            draw_tick_lines(x_axis, true, line, viewport, target)?;
         }
-
         if let Some(y_axis) = y_axis {
-            // Draw horizontal grid lines at Y-axis tick positions
-            let ticks = TickGenerator::__tick_values(
-                y_axis.tick_generator(),
-                y_axis.min(),
-                y_axis.max(),
-                32, // all that the axis draws
-            );
-
-            for (value, _) in ticks {
-                let y_pos = y_axis.transform_value(value, viewport);
-                if y_pos >= viewport.top_left.y
-                    && y_pos <= crate::axes::linear::end(viewport.top_left.y, viewport.size.height)
-                {
-                    let start = Point::new(viewport.top_left.x, y_pos);
-                    let end = Point::new(
-                        crate::axes::linear::end(viewport.top_left.x, viewport.size.width),
-                        y_pos,
-                    );
-
-                    // Goes through the renderer so the pattern is honoured;
-                    // its solid arm keeps the fill fast path.
-                    traits::DefaultGridRenderer.draw_straight_line(
-                        start,
-                        end,
-                        &self.style.major.line.line_style,
-                        target,
-                    )?;
-                }
-            }
+            draw_tick_lines(y_axis, false, line, viewport, target)?;
         }
 
         Ok(())
     }
+}
+
+/// Draw a grid line at each tick of `axis` inside `viewport`: vertical lines
+/// for an x axis, horizontal ones for a y axis.
+// Not `#[inline(never)]`: out of line it cannot be specialised for the one
+// direction of a program that passes only one axis, which then links both.
+fn draw_tick_lines<T, C, A, D>(
+    axis: &A,
+    vertical: bool,
+    line: &LineStyle<C>,
+    viewport: Rectangle,
+    target: &mut D,
+) -> ChartResult<()>
+where
+    T: crate::axes::traits::AxisValue,
+    C: PixelColor,
+    A: crate::axes::traits::Axis<T, C>,
+    D: DrawTarget<Color = C>,
+{
+    let right = crate::axes::linear::end(viewport.top_left.x, viewport.size.width);
+    let bottom = crate::axes::linear::end(viewport.top_left.y, viewport.size.height);
+
+    let ticks = TickGenerator::__tick_values(
+        axis.tick_generator(),
+        axis.min(),
+        axis.max(),
+        32, // all that the axis draws
+    );
+
+    for (value, _) in ticks {
+        let pos = axis.transform_value(value, viewport);
+        let (first, last) = if vertical {
+            (viewport.top_left.x, right)
+        } else {
+            (viewport.top_left.y, bottom)
+        };
+        if pos >= first && pos <= last {
+            let (start, end) = if vertical {
+                (
+                    Point::new(pos, viewport.top_left.y),
+                    Point::new(pos, bottom),
+                )
+            } else {
+                (Point::new(viewport.top_left.x, pos), Point::new(right, pos))
+            };
+
+            // Goes through the renderer so the pattern is honoured;
+            // its solid arm keeps the fill fast path.
+            traits::DefaultGridRenderer.draw_straight_line(start, end, line, target)?;
+        }
+    }
+
+    Ok(())
 }
 
 impl<C: PixelColor + 'static> Default for GridSystem<C>
