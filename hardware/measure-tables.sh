@@ -41,7 +41,8 @@ Blocks:
   A block is refused when it has an ERR line, when the firmware panics or hits
   a hard fault (a PANIC or HARDFAULT line) in it, when "END n=" is missing or does
   not match the number of RUN lines, when the checksum changes within it, when
-  a RUN line is damaged or the run numbers are not 0..n-1, when a kernel
+  a RUN line is damaged (a time of 0 or above 4294967295, too) or the run
+  numbers are not 0..n-1, when a kernel
   block (k_*) keeps fewer than 20 runs, or when the last READY line before it in
   the same log names another board. A RUN line is damaged, too, when it is
   not "RUN key=value ..." with single spaces (key a-z, value A-Z a-z 0-9 _ -).
@@ -52,6 +53,12 @@ Blocks:
   had a different checksum. A configuration is the scenario with the switch
   that acts on it: the scenario's own opt (FRDM); platform for k_sqrt, k_sin
   and k_cos, platform with renderer=none, or renderer=tft (M5).
+
+Warnings in the log notes:
+  A time under half or over twice the median of its block (a number can lose a
+  digit on the serial line) and a chart block with fewer than 4 kept runs do
+  not change the exit code. READY lines of one board with different math
+  backends give exit code 1.
 
 Faults outside a block:
   A PANIC or HARDFAULT line outside a block does not say which run it ended, so
@@ -111,7 +118,8 @@ Exit codes:
      used (until a later valid rerun), a chart run failed without a RUN line
      and no later valid block replaces it, the firmware stopped (PANIC,
      HARDFAULT) outside a block, a READY line names a board that has no RUN
-     line in the logs, or a log has no RUN line
+     line in the logs, the READY lines of one board name different math
+     backends, or a log has no RUN line
   2  wrong usage, a log cannot be read or a log has NUL bytes
 EOF
 }
@@ -204,6 +212,11 @@ function close_block(endn,    why, i, kept, v, key, fnv, stack, lit, first, was)
     med[key] = (kept % 2) ? v[(kept + 1) / 2] : (v[kept / 2] + v[kept / 2 + 1]) / 2
     min[key] = v[1]
     spread[key] = v[kept] - v[1]
+    # A character lost on the serial line can cut a number.
+    if (2 * v[1] < med[key] || v[kept] > 2 * med[key])
+        note("WARNING: " kname " at " where(start) ": a time is less than half or more than twice the median (" num(v[1]) " to " num(v[kept]) ", median " num(med[key]) "): a damaged number? look at the block, rerun it if so")
+    if (kscn !~ /^k_/ && kept < 4)
+        note("WARNING: " kname " at " where(start) " has only " kept " kept runs, the guide asks for \"run 5\"")
     fnvof[key] = rfnv[1]
     stack = ""
     lit = ""
@@ -283,6 +296,8 @@ function run_line(s,    part, c, i, eq, f, board, scn, sw, cfg, t, why) {
     t = (board == "m5") ? f["us"] : f["cycles"]
     if (board == "" || !isnum(f["i"]) || !isnum(t) ||
         length(f["fnv"]) != 8 || f["fnv"] ~ /[^0-9a-f]/) why = "damaged RUN line"
+    # No run takes no time, and the counters have 32 bits.
+    if (why == "" && (t + 0 < 1 || t + 0 > 4294967295)) why = "impossible time " t
     if (board == "frdm" && (!isnum(f["stack"]) || !isnum(f["lit"]))) why = "damaged RUN line"
 
     sw = ""
@@ -332,6 +347,7 @@ function run_line(s,    part, c, i, eq, f, board, scn, sw, cfg, t, why) {
         kname = (board == "frdm" ? "FRDM-MCXA153 " : "M5Stack ") cfg
     }
     present[board] = 1
+    hasrun[FILENAME] = 1
     nrun++
     lasti = f["i"] + 0
     # Past the limit the block is refused: count on, store nothing more.
@@ -417,6 +433,12 @@ FNR == 1 {
             if (s ~ /^READY (board=)?frdm-mcxa153( |$)/) ready = "frdm"
             else if (s ~ /^READY (board=)?m5stack-core-basic( |$)/) ready = "m5"
             if (!(ready in readyat)) { readyat[ready] = where(FNR); readyline[ready] = s }
+            if (match(s, / backend=[^ ]+/)) {
+                s = substr(s, RSTART + 9, RLENGTH - 9)
+                if (!(ready in backend)) backend[ready] = s
+                else if (backend[ready] != s && !mixed[ready]++)
+                    note("WARNING: math backend " s " at " where(FNR) ", but " backend[ready] " before: the times are of different builds")
+            }
         }
         else { close_block(""); stray_err() }
     }
@@ -441,9 +463,16 @@ function row(board, scn, label, value, cfg,    key, cells) {
     print cells
 }
 
+function backends(board) {
+    if (!(board in backend)) return "not in the logs"
+    return mixed[board] ? "different ones, see the log notes" : backend[board]
+}
+
 function frdm_table(    i, s, sw) {
     print ""
     print "### FRDM-MCXA153 (cycles)"
+    print ""
+    print "Math backend: " backends("frdm")
     print ""
     print "| Board | Scenario | Switch | Value | N | Median cycles | Min cycles | Spread | Stack | fnv | lit |"
     print "|---|---|---|---|---|---|---|---|---|---|---|"
@@ -458,6 +487,8 @@ function frdm_table(    i, s, sw) {
 function m5_table(    i, s, label) {
     print ""
     print "### M5Stack Core Basic (us)"
+    print ""
+    print "Math backend: " backends("m5")
     print ""
     print "| Board | Scenario | Switch | Value | N | Median us | Min us | Spread | fnv | Label read on the panel |"
     print "|---|---|---|---|---|---|---|---|---|---|"
@@ -573,6 +604,13 @@ END {
             note("WARNING: \"" readyline[key] "\" at " readyat[key] ", but no RUN scn= line of that board: is this the right log?")
             stale = 1
         }
+
+    for (i = 1; i < ARGC; i++)
+        if (!(ARGV[i] in hasrun)) {
+            note("WARNING: " ARGV[i] " has no RUN scn= line")
+            stale = 1
+        }
+    if (mixed["frdm"] || mixed["m5"]) stale = 1
 
     print "## Measurement tables"
     if (!present["frdm"] && !present["m5"]) {
