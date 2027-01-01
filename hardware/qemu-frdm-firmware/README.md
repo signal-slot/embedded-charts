@@ -23,12 +23,26 @@ are not the same, not that the `on` path is the intended one.
 ./check-selftest.sh   # show that check.sh fails when it should
 ```
 
-Needs `qemu-system-arm` and the Rust target `thumbv8m.main-none-eabi`
+Needs `qemu-system-arm` 6.0 or later and the Rust target `thumbv8m.main-none-eabi`
 (`rustup target add thumbv8m.main-none-eabi`), and Python 3.11 or later. Exit status: 0 everything
 matches; 1 a wrong value, a missing or extra run or answer, a switch without
 effect, a `stack=` value missing or over the limit, an unexpected `ERR`,
 `PANIC`, `HARDFAULT`, a timeout, a build setting that differs from the firmware's, or a
-build or QEMU failure; 2 a tool is missing.
+build or QEMU failure, or too much output; 2 a tool is missing, QEMU is older
+than 6.0 or `QEMU_TIMEOUT` is not valid; 129, 130 or 143 stopped by `SIGHUP`,
+`SIGINT` (Ctrl-C) or `SIGTERM`.
+
+`QEMU_TIMEOUT=<seconds>` limits the emulator run (default 60). It must be a
+whole number above 0. The emulator's output is limited to 1 MiB (a good log is
+about 30 KiB).
+
+If `CARGO_TARGET_DIR` is set, each checkout builds in its own
+`qemu-frdm-<number>` directory below it, so that a checkout cannot run what
+another one built; a relative one is relative to the caller. `CARGO_PROFILE_*`
+variables are not used, and the rustflags are only those of
+[`.cargo/config.toml`](.cargo/config.toml), not the caller's or a parent
+directory's. A `[profile.release]` in a parent or user Cargo configuration
+still applies.
 
 `LOG=<file> ./check.sh` saves the emulator's output, and
 `./check.sh --compare <file>` compares a saved log again without building the
