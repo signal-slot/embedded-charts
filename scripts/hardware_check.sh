@@ -11,11 +11,11 @@
 # USB/IP, fails above 28672 bytes (28 KiB, see hardware/README.md). The shield
 # image has no documented limit, so its size is only printed. The limit applies
 # from rustc 1.100 (stable when it was set) on: older compilers make a much
-# larger image (1.88.0: about 37 KB), so there the row says SKIP. The size tool
-# is looked for as in scripts/board_sizes.sh (rust-size, the toolchain's
-# llvm-size, llvm-size, arm-none-eabi-size); if there is none, 'rustup
-# component add llvm-tools' is tried. Still none: SKIP, or FAIL when the CI
-# variable is set.
+# larger image, so there the row says SKIP (1.88.0 gives an image well over the
+# limit: 45580 bytes at commit 18bdcf4c). The size tool is looked for as in
+# scripts/board_sizes.sh (rust-size, the toolchain's llvm-size, llvm-size,
+# arm-none-eabi-size); if there is none, 'rustup component add llvm-tools' is
+# tried. Still none: SKIP, or FAIL when the CI variable is set.
 set -euo pipefail
 
 # Flash limit of the default frdm-mcxa153 image, and the oldest rustc 1.x minor
