@@ -179,7 +179,8 @@ good one. The faults and figures below come from **synthetic pictures**, not
 from a camera or a board: the reference frames of commit `bf78c87`, edited, and
 compared with the corners given, `--ignore 0,0,320,16` and the default
 thresholds, once as they are and once blurred and dimmed. Real pictures may
-score differently.
+score differently. The evidence on this page is mostly synthetic, and no lit
+still of today's frames exists.
 
 **A PASS can miss these.** All are results from synthetic pictures:
 
@@ -207,8 +208,8 @@ line of the same kind. On the M5Stack, `fnv=` must equal the reference's
 `lit=`. A match shows that the board computed the right drawing. It says nothing
 about what the panel shows.
 
-**Then look at the pictures, even after a PASS.** `--keep <dir>` makes
-`check.sh` keep them:
+**Then look at the pictures, even after a PASS.** Run `check.sh` with
+`--keep <dir>`, so that the straightened pictures are saved:
 
 ```sh
 . ~/export-esp.sh   # needed to build the M5Stack firmware (the first command)
@@ -220,10 +221,20 @@ For each scenario `<s>`, open `<s>-warped.png` (the straightened capture) next
 to `<s>-reference.png`. Count the bars, the pie slices and the line's peaks, and
 check the colours and the direction of each chart.
 
-**M5Stack line chart: a FAIL may be a good panel.** The line is only one pixel
-wide. In synthetic pictures, the good frame, blurred and dimmed, failed with
-`layout=0.567`, `colour=1.000` and `present=3/3`. Judge this chart by its
-checksum and by eye. This has not been confirmed on a real picture.
+**M5Stack line chart: do not rely on the verdict, `PASS` or `FAIL`.** The line
+is only one pixel wide, and a correct picture fails at the rig's size (0.49
+camera pixels per panel pixel). The reference of commit `2a32d77`, scaled to
+that size and not even blurred, gave `layout=0.571`, `colour=1.000`, `present=3/3` and `FAIL`.
+Compare the checksum, then look at the straightened picture: one unbroken
+orange zigzag that rises to the right, in the upper half.
+
+**Shield line chart: a `PASS` does not prove the direction.** Synthetic
+pictures of it, mirrored or turned by 180 degrees, passed. The text strip at
+the top of the straightened picture must read normally.
+
+**Shield bar and pie charts:** check that bars are shown and not a line (a
+blurred synthetic picture of the line passed as the bar chart). In the pie, the
+large wedge is upper right and the small one lower left.
 
 **Shield boot picture: do not rely on `camera-compare`.** With synthetic
 pictures it passed the boot picture mirrored, turned by 180 degrees, or with red
@@ -312,8 +323,13 @@ tailvision MCP capture is running (same camera).
   ones to that file. Without `--calibration` or
   `--corners`, the tool looks for the lit screen itself and prints the
   `corners = [...]` line it found, which you can save as a calibration file.
-  Do not save it when the tool warns that the corners are coarse (their
-  refinement failed).
+  Before you save it, look at the `--save-warped` picture: it must show the
+  whole panel and nothing else. Keep other lit screens out of the camera's
+  picture, because detection takes the largest lit screen without a warning.
+  Do not save the line when the tool warns that the corners are coarse or may
+  reach past the screen
+  ([`compare/README.md`](compare/README.md#warnings)). Prefer
+  `camera-calibrate` ([`../CAMERA.md`](../CAMERA.md#calibration)).
   On this rig detection with its default options fails even on a lit panel
   (`CAMERA.md` "Calibration"), so give the corners. That file is also
   `check.sh`'s default.
@@ -468,7 +484,7 @@ on a board.
 
   ```sh
   . ~/export-esp.sh   # check.sh builds the M5Stack firmware through run.sh
-  hardware/camera-check/check.sh line bar pie
+  hardware/camera-check/check.sh --keep "$TMPDIR/keep" line bar pie
   ```
 
 Take the scenario names from `list`. Leave the `k_*` scenarios and the boot
@@ -625,7 +641,11 @@ first corners without the boot-pattern tool), the small screen needs
 `--min-area 0.004` and a `search = [x0, y0, x1, y1]` line in the section (or
 `--search x0,y0,x1,y1`) around the rough position, plus a lit panel; see
 [`compare/README.md`](compare/README.md) "Small screens in a wide frame".
-The `search` rectangle is not committed. Prefer the calibration below.
+The `search` rectangle is not committed. Before you save a detected `corners`
+line, look at the `--save-warped` picture. Keep other lit screens out of the
+camera's picture, or at least outside the `search` rectangle: detection takes
+the largest lit screen it searches, without a warning. Prefer the
+`camera-calibrate` steps below.
 
 ### Shield 5. The loop: `check.sh`
 
@@ -634,8 +654,8 @@ scenario, for either screen, and prints a `CAMCHECK` line per scenario and a
 final `CAMCHECK-SUMMARY screen=<s> pass=<k> fail=<n>`:
 
 ```sh
-hardware/camera-check/check.sh --screen frdm-mcxa153 line bar pie
-hardware/camera-check/check.sh --screen frdm-mcxa153 --no-show line   # panel already shows it
+hardware/camera-check/check.sh --screen frdm-mcxa153 --keep "$TMPDIR/keep-frdm" line bar pie
+hardware/camera-check/check.sh --screen frdm-mcxa153 --keep "$TMPDIR/keep-frdm" --no-show line   # panel already shows it
 hardware/camera-check/check.sh --help
 ```
 

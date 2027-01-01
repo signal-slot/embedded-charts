@@ -3,8 +3,9 @@
 Coarse camera check for the M5Stack Core Basic's 320x240 ILI9342C panel:
 take a photo of the board (from the fixed camera), find the screen in it,
 straighten it to 320x240 and compare it with a reference PNG of the frame the
-board should show. The check answers "does a person see the right chart?",
-not "are the pixels identical": it tolerates camera noise, blur, exposure,
+board should show. The check is a coarse one for "does a person see the right
+chart?" (a PASS [does not prove it](../README.md#what-a-pass-does-not-prove)),
+not for "are the pixels identical": it tolerates camera noise, blur, exposure,
 white balance, moiré and a few pixels of misregistration.
 
 Standalone crate (empty `[workspace]`, like `hardware/host-reference`); it is
@@ -66,6 +67,33 @@ means from `--corners` or `--calibration`.
 | 1 | FAIL, including `screen=not-found` |
 | 2 | error: bad arguments, unreadable image, cut-off JPEG (no end-of-image marker), reference not 320x240, corners (`--corners` or calibration file) outside the picture, on one line or crossed (not convex) |
 
+### Warnings
+
+Each warning is one line on stderr. None of them changes a score, the verdict
+or the exit status, so keep stderr (`2>&1`) when you save a log.
+
+For detected corners that were refused by the refinement (coarse):
+
+    camera-compare: warning: the corners are coarse (their refinement failed); do not save them as a calibration; --calibration or --corners gives a reliable result
+
+For refined, detected corners that may take in something beside the screen,
+such as a lit object or a reflection:
+
+    camera-compare: warning: the corners may reach past the screen (something lit beside it?); do not save them as a calibration; --calibration or --corners gives a reliable result
+
+For a straightened picture that fits the reference mirrored or turned better
+than the reference itself, with detected or given corners:
+
+    camera-compare: warning: the picture fits the reference mirrored left to right better than the reference itself; the verdict cannot be trusted for this picture
+
+In its place the line may say `turned by 180 degrees` or `flipped top to
+bottom`. Do not trust the verdict of such a picture. No warning does not prove
+the direction: the shield's boot frame turned by 180 degrees gives none (check
+it by eye or with `camera-calibrate --boot-pattern`). No warning at all does
+not show that the corners are right either: the wrong screen, if it is the
+larger one, is accepted silently. The evidence for these warnings is mostly
+synthetic, and no lit still of today's frames exists.
+
 ## Calibration file
 
 TOML syntax; only the `corners` key is read, other keys and `#` comments are
@@ -87,8 +115,12 @@ mirrored by the mounting) needs no option: give the corners as they appear in
 the picture, starting at the panel's own top-left, and the straightened image
 has the reference's orientation (tested with a panel rotated by 180 degrees).
 
-The line printed by a detecting run can be pasted as is. This does not hold
-when the tool warns that the corners are coarse: do not save those. A fixed
+The line printed by a detecting run can be pasted as is, but look at the
+`--save-warped` picture first. Do not save it when the tool warns that the
+corners are coarse or may reach past the screen ([Warnings](#warnings)). Keep
+other lit screens out of the picture: detection takes the largest lit one
+without a warning. Prefer
+[`camera-calibrate`](../calibrate/README.md) for a calibration. A fixed
 camera should run from a calibration file: detection needs a lit panel and
 darker surroundings, a calibration does not (and it makes a dark screen show
 up as a `present=0/n` FAIL rather than `screen=not-found`).
@@ -149,10 +181,12 @@ A calibration section can carry the rectangle, read with `--screen` like
    for the first crossing of the level halfway between surroundings and panel
    black, fit a line (total least squares, then again without points more
    than 1.5 px off) and intersect neighbouring lines. A refinement that fails
-   or moves a corner too far is dropped and the coarse quad kept. When that
-   leaves the coarse corners in use, one warning line goes to stderr: do not
-   save them as a calibration; `--calibration` or `--corners` gives a reliable
-   result.
+   or moves a corner too far is dropped and the coarse quad kept, with a
+   warning ([Warnings](#warnings)).
+7. Edge check of refined corners: just inside each edge, the brightness is
+   compared with a strip deeper in the panel. A step of more than
+   `EDGE_STEP_MAX` (0.12) of the step from the surroundings to panel black
+   gives a warning. The corners are not changed.
 
 On the synthetic 1280x960 tests the corners come out within about 0.6 px.
 
