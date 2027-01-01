@@ -670,7 +670,16 @@ impl AxisValue for i32 {
     fn from_f32(value: f32) -> Self {
         // Rounded in f32: going through `Number` would saturate under the
         // fixed-point backend and lose the fraction under integer-math.
-        floor_f32(value + 0.5) as i32
+        // To the nearest whole number, halves up. Not `floor(value + 0.5)`:
+        // that sum is rounded itself, which moved odd values from 2^23 on
+        // and the largest value below 0.5 one up.
+        let floor = floor_f32(value);
+        let nearest = if value - floor >= 0.5 {
+            floor + 1.0
+        } else {
+            floor
+        };
+        nearest as i32
     }
 
     fn whole_value(self) -> Option<i32> {
