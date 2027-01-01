@@ -18,24 +18,27 @@
 //! ```rust
 //! # #[cfg(feature = "line")]
 //! # {
-//! # fn test() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::fluent::Chart;
 //! use embedded_charts::prelude::*;
 //! // `fluent::Chart` hides the prelude's `Chart` trait, which provides `draw`.
 //! use embedded_charts::chart::traits::Chart as _;
 //!
+//! pub fn draw_temperature<D>(display: &mut D) -> Result<(), embedded_charts::error::ChartError>
+//! where
+//!     D: DrawTarget<Color = Rgb565>,
+//! {
+//!     let data = data_points![(0.0, 10.0), (1.0, 20.0), (2.0, 15.0)];
+//!     let chart = Chart::line().color(Rgb565::BLUE).build()?;
+//!
+//!     // The chart holds the style; the data goes to `draw`.
+//!     let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
+//!     chart.draw(&data, chart.config(), viewport, display)?;
+//!     Ok(())
+//! }
 //! # let mut display = embedded_graphics::mock_display::MockDisplay::<Rgb565>::new();
 //! # display.set_allow_overdraw(true);
 //! # display.set_allow_out_of_bounds_drawing(true);
-//! let data = data_points![(0.0, 10.0), (1.0, 20.0), (2.0, 15.0)];
-//! let chart = Chart::line().color(Rgb565::BLUE).build()?;
-//!
-//! // The chart holds the style; the data goes to `draw`.
-//! let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
-//! chart.draw(&data, chart.config(), viewport, &mut display)?;
-//! # Ok(())
-//! # }
-//! # test().unwrap();
+//! # draw_temperature(&mut display).unwrap();
 //! # }
 //! ```
 //!
