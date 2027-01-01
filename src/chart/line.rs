@@ -14,7 +14,10 @@
 //! - **Grid integration**: A grid system given to [`LineChartBuilder::with_grid`]
 //! - **Axis integration**: Linear axes with labels and ticks, given to
 //!   [`LineChartBuilder::with_x_axis`] and [`LineChartBuilder::with_y_axis`]
-//! - **Animation support**: Real-time data streaming and smooth transitions (feature-gated)
+//! - **Animation** (feature `animations`): `AnimatedLineChart` can draw a series
+//!   interpolated between two others in place of the one passed to `draw`. The
+//!   caller drives the progress and redraws; to show new data, change the series
+//!   and draw again
 //! - **Memory efficient**: Static allocation with compile-time bounds
 //!
 //! # Missing Values
@@ -207,7 +210,8 @@ use embedded_graphics::{
 /// - Optional markers at data points with various shapes
 /// - Area filling under the line
 /// - Integration with grid systems and axes
-/// - Support for animations and real-time data streaming
+/// - Transitions between two series with `AnimatedLineChart` (feature
+///   `animations`)
 ///
 /// # Missing Values
 ///
@@ -235,11 +239,18 @@ use embedded_graphics::{
 ///
 /// # Memory Usage
 ///
-/// The line chart uses static allocation with a maximum of 256 data points per series.
-/// Additional memory is used for:
-/// - Screen coordinate transformation (256 points)
-/// - Area fill polygon vertices (258 points maximum)
-/// - Grid and axis rendering buffers
+/// Nothing is allocated on the heap. A series holds at most 256 points and
+/// belongs to the caller; the chart holds its style, configuration, grid and
+/// axes, not the data. `draw` works on the stack:
+///
+/// - Lines, markers and the area fill map the points to the screen as they are
+///   drawn: no screen-point buffer and no copy of the series is kept. The area
+///   fill is drawn column by column, not as a polygon.
+/// - Grid lines and axis ticks are generated as they are drawn, not collected
+///   first.
+/// - A smoothed line is computed point by point. Only with anti-aliasing are
+///   the points of the curve collected, up to 256 of them, together with a row
+///   of pixel coverages (see [`LineChartStyle::smooth`]).
 ///
 /// # Examples
 ///
@@ -1056,15 +1067,17 @@ where
     /// # Examples
     ///
     /// ```rust
-    /// use embedded_charts::grid::{GridOrientation, GridSpacing, LinearGrid};
+    /// use embedded_charts::grid::{GridBuilder, GridSpacing};
     /// use embedded_charts::prelude::*;
     /// use embedded_graphics::pixelcolor::Rgb565;
     ///
     /// let mut chart: LineChart<Rgb565> = LineChart::new();
-    /// // Grid configuration is simplified in this example
-    /// let grid: LinearGrid<Rgb565> = LinearGrid::new(GridOrientation::Horizontal, GridSpacing::DataUnits(10.0));
-    /// // chart.set_grid(Some(grid)); // Grid system API still evolving
-    /// # Ok::<(), embedded_charts::error::ChartError>(())
+    /// let grid = GridBuilder::new()
+    ///     .horizontal_linear(GridSpacing::Pixels(20))
+    ///     .vertical_linear(GridSpacing::Pixels(40))
+    ///     .build();
+    /// chart.set_grid(Some(grid));
+    /// assert!(chart.grid().is_some());
     /// ```
     pub fn set_grid(&mut self, grid: Option<crate::grid::GridSystem<C>>) {
         self.grid = grid;
