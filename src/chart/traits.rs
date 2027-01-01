@@ -305,6 +305,10 @@ pub struct ChartConfig<C: PixelColor> {
 
 /// The longest prefix of `title` that fits `ChartConfig::title` and ends at a
 /// character boundary.
+// Inlined: returned through a pointer into the chart builder, the string hides
+// from the compiler which chart options are off, and their code stays linked.
+// Do not give an out-of-line function a reference to the string either: that
+// brings the whole jump back.
 #[cfg(any(
     feature = "line",
     feature = "bar",
@@ -313,15 +317,28 @@ pub struct ChartConfig<C: PixelColor> {
     feature = "stacked-bars",
     feature = "stacked-lines"
 ))]
+#[inline]
 pub(crate) fn shortened_title(title: &str) -> heapless::String<64> {
-    let mut shortened = heapless::String::new();
-    for c in title.chars() {
-        // Fails, leaving the string as it was, when `c` does not fit.
-        if shortened.push(c).is_err() {
-            break;
-        }
+    heapless::String::try_from(title_prefix(title)).unwrap_or_default()
+}
+
+/// The longest prefix of `title` of at most 64 bytes that ends at a character
+/// boundary.
+#[cfg(any(
+    feature = "line",
+    feature = "bar",
+    feature = "pie",
+    feature = "scatter",
+    feature = "stacked-bars",
+    feature = "stacked-lines"
+))]
+#[inline(never)]
+fn title_prefix(title: &str) -> &str {
+    let mut end = title.len().min(64);
+    while !title.is_char_boundary(end) {
+        end -= 1;
     }
-    shortened
+    title.get(..end).unwrap_or_default()
 }
 
 /// Chart margins configuration
