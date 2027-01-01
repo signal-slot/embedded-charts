@@ -297,3 +297,34 @@ fn clipping_target_heatmap() {
         });
     }
 }
+
+/// Viewports of an ordinary size that reach past `i32::MAX`.
+const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+];
+
+#[test]
+fn past_limit_heatmap() {
+    let full = grid::<7, 5>(&[1.0, 2.0, 3.0, 4.0]);
+    // A missing cell takes the borders off the lines across the whole grid.
+    let holed = grid::<7, 5>(&[1.0, f32::NAN, 3.0, 4.0]);
+    for bg in [false, true] {
+        for border in [None, Some(1), Some(u32::MAX)] {
+            for (gap, margin) in [(0, 0), (2, 0), (0, 10), (2, 10)] {
+                let chart = chart(None, gap, Margins::all(margin), border, bg).unwrap();
+                // The errors below are ignored, so make sure that there is a drawing.
+                let mut t = RecordingTarget::<Rgb565>::new();
+                let ordinary = Rectangle::new(Point::zero(), Size::new(240, 240));
+                chart.draw(&full, ordinary, &mut t).unwrap();
+                assert!(t.pixels() > 0);
+                for data in [&full, &holed] {
+                    assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                        let _ = chart.draw(data, viewport, target);
+                    });
+                }
+            }
+        }
+    }
+}
