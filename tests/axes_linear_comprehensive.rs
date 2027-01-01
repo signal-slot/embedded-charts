@@ -132,7 +132,7 @@ fn test_axis_style_integration() {
         .with_major_ticks(TickStyle::new(Rgb565::BLUE, 8))
         .with_minor_ticks(TickStyle::new(Rgb565::GREEN, 4).hidden());
 
-    let _axis_with_style = axis.with_style(style.clone());
+    let _axis_with_style = axis.with_style(style);
 
     // Verify the style is properly stored
     // Note: This would require getter methods or public fields to fully test

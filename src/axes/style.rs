@@ -37,7 +37,7 @@ use embedded_graphics::prelude::*;
 ///
 /// The default margin of 10 pixels is too small for many y labels: with `new`,
 /// it cuts those of two characters or more.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct AxisStyle<C: PixelColor> {
     /// Style for the main axis line
@@ -55,7 +55,7 @@ pub struct AxisStyle<C: PixelColor> {
 }
 
 /// Style configuration for tick marks
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct TickStyle<C: PixelColor> {
     /// Line style for the tick mark
@@ -67,7 +67,7 @@ pub struct TickStyle<C: PixelColor> {
 }
 
 /// Style configuration for axis labels
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct LabelStyle<C: PixelColor> {
     /// Text color. Labels in the color of the background cannot be seen.

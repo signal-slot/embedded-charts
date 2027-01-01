@@ -99,10 +99,8 @@ fn every_preset_still_draws_black_labels() {
     ] {
         for (orientation, position) in SIDES {
             assert_eq!(style.labels.color, Rgb565::BLACK);
-            let explicit = style.clone().with_labels(LabelStyle::new(Rgb565::BLACK));
-            assert!(
-                draw(style.clone(), orientation, position) == draw(explicit, orientation, position)
-            );
+            let explicit = style.with_labels(LabelStyle::new(Rgb565::BLACK));
+            assert!(draw(style, orientation, position) == draw(explicit, orientation, position));
         }
     }
 }
