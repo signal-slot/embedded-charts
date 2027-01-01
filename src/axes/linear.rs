@@ -63,6 +63,26 @@ fn coord_diff(a: i32, b: i32) -> f32 {
     }
 }
 
+/// The whole number nearest to the place `steps` pixels after `min` on an axis
+/// of `size` pixels from `min` to `max`, halves up, cut to the `i32` range.
+/// `min` if the axis has only one pixel.
+fn whole_value_at(min: i32, max: i32, steps: i64, size: u32) -> i32 {
+    let last = u64::from(size.saturating_sub(1));
+    if last == 0 {
+        return min;
+    }
+    let down = (steps < 0) != (max < min);
+    // Below 2^64 for every pixel of the axis. A product that saturates belongs
+    // to a value far outside `i32`.
+    let product = steps
+        .unsigned_abs()
+        .saturating_mul(u64::from(max.abs_diff(min)));
+    let half = if down { (last - 1) / 2 } else { last / 2 };
+    let distance = (product.saturating_add(half) / last).min(1 << 32) as i64;
+    let value = i64::from(min) + if down { -distance } else { distance };
+    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
 /// Clips `a..b` to the span of `size` pixels at `origin`, grown by `pad`
 /// (at least 1) pixels on both sides, if `across`, the coordinate the two
 /// ends share, lies in the other grown span. The direction is kept.
@@ -596,6 +616,36 @@ where
     }
 
     fn inverse_transform(&self, coordinate: i32, viewport: Rectangle) -> T {
+        if let (Some(min), Some(max)) =
+            (self.config.min.whole_value(), self.config.max.whole_value())
+        {
+            // f32 has only some whole numbers from 2^24 on
+            let value = match self.config.orientation {
+                AxisOrientation::Horizontal => {
+                    let steps = i64::from(coordinate) - i64::from(viewport.top_left.x);
+                    whole_value_at(min, max, steps, viewport.size.width)
+                }
+                AxisOrientation::Vertical => {
+                    // Y-axis is flipped
+                    let last = i64::from(viewport.size.height) - 1;
+                    let steps = last + i64::from(viewport.top_left.y) - i64::from(coordinate);
+                    whole_value_at(min, max, steps, viewport.size.height)
+                }
+            };
+            if let Some(value) = T::from_whole_value(value) {
+                return value;
+            }
+        }
+
+        // One pixel wide or high: the division below would be 0 by 0
+        let size = match self.config.orientation {
+            AxisOrientation::Horizontal => viewport.size.width,
+            AxisOrientation::Vertical => viewport.size.height,
+        };
+        if size == 1 {
+            return self.config.min;
+        }
+
         let min_f32 = self.config.min.to_f32();
         let max_f32 = self.config.max.to_f32();
 
