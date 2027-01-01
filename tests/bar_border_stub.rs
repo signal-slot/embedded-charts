@@ -168,11 +168,10 @@ fn zero_and_tiny_values(o: BarOrientation) {
     drawn(o, BarWidth::Fixed(10), 0, 40, &[1000.0, 0.0, 0.001]).assert_eq(&expected);
 }
 
-/// A share of 0 gives bars of no width: inside the plot their border is still
-/// stroked, as a line in the middle of each slot.
+/// A share of 0 draws no bar, so there is no border either, also inside the
+/// plot.
 fn zero_width_inside_the_plot(o: BarOrientation) {
-    let expected = bars(&[rect(o, 10, 0, 0, DEPTH), rect(o, 30, 0, 0, DEPTH)]);
-    drawn(o, BarWidth::Percentage(0.0), 0, 40, &[10.0, 10.0]).assert_eq(&expected);
+    drawn(o, BarWidth::Percentage(0.0), 0, 40, &[10.0, 10.0]).assert_eq(&bars(&[]));
 }
 
 macro_rules! both_orientations {
