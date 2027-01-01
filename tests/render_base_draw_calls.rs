@@ -192,10 +192,12 @@ fn linear_gradient_runs_are_single_calls() {
             )
             .unwrap();
             assert_eq!(t.draw_iter, 0);
+            // Columns and rows that are off the target are not handed over.
+            let visible = rect.intersection(&t.bounding_box()).size;
             let runs = if dir == GradientDirection::Horizontal {
-                rect.size.width
+                visible.width
             } else {
-                rect.size.height
+                visible.height
             } as usize;
             assert_eq!(t.fill_solid, runs);
             assert_eq!(t.calls(), runs);
