@@ -14,10 +14,13 @@ lines can be checked against a host render, without a camera.
 | `m5stack-core-basic` | M5Stack Core Basic (ESP32, ILI9342C 320x240 on SPI) | Draws straight to the panel (no frame buffer); reports microseconds and the draw checksum on the serial port. Commands arrive on UART0 at 115200 |
 
 Also here: `run.sh` (host runner), `run-selftest.sh` (tests the runner without
-a board), [MEASURING.md](MEASURING.md) (the protocol for measuring the
+a board), `measure-tables.sh` (makes the MEASURING.md tables and results from
+saved logs), [MEASURING.md](MEASURING.md) (the protocol for measuring the
 optimizations on both boards), [CAMERA.md](CAMERA.md),
 [../docs/STACK_DATA_PATHS.md](../docs/STACK_DATA_PATHS.md) (stack use and code size of the data, animation, interaction and memory paths, measured in QEMU).
-The other directories are [camera-check](camera-check/README.md),
+Other directories include
+[kernel-reference](kernel-reference/README.md) (host reference for the
+`RUN scn=` lines of MEASURING.md), [camera-check](camera-check/README.md),
 [frdm-shield](frdm-shield/README.md) (frame layout of the FRDM shield),
 `qemu-an505` (runs the MCXA153 commands on an emulated Cortex-M33),
 [host-reference](host-reference/README.md) (superseded), `tests` (a mock test
@@ -249,7 +252,9 @@ summary, and exits 0 only if all match. It also prints an `ERROR` line and exits
 1 for a failed or cut-off run, a line of another board, an impossible time, or a
 reference that is cut off, holds measured times or has no `RUN` line
 (`hardware/run.sh --help` lists them). `cycles`, `us` and
-`stack` are not compared. The reference is made by
+`stack` are not compared. The `RUN scn=` lines of the MEASURING.md commands are
+not compared either; use [kernel-reference](kernel-reference/README.md) for
+them. The reference of `check` is made by
 
 ```sh
 cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference -- <board>
@@ -257,7 +262,7 @@ cargo run -q --manifest-path hardware/chart-bench/Cargo.toml --example reference
 
 which prints the READY line, the standard `RUN` lines (`cycles=- us=- stack=-`;
 `fnv`/`lit` for the MCXA153, `-` for the Core Basic) and `END`. It needs no
-board. No golden values are committed: build the reference from the same
+board. No golden values are committed for these lines: build the reference from the same
 commit and backend as the firmware image. If a `draw` or `fnv` differs,
 suspect the backend first (the MCXA153 uses soft-float, the ESP32 a
 single-precision FPU; both are IEEE-754 for `+ - * /`), then the commit. A
