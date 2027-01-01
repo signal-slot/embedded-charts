@@ -149,12 +149,15 @@ fi
 # whose extra chart features would change the base scenarios' code. The
 # crate's .cargo/config.toml (target) is found from the working directory, so
 # build from inside the crate. The linker script comes from its build.rs.
+# --target and --target-dir override CARGO_BUILD_TARGET, CARGO_TARGET_DIR and
+# cargo's configuration, so that the images are where ELF and ELF_PATHS point.
 log "Building tests/stack-usage (release, $TARGET)..."
-(cd "$CRATE" && cargo build --release --locked --quiet >&2)
+(cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" \
+    --target-dir "$CRATE/target" >&2)
 ELF="$CRATE/target/$TARGET/release/stack-usage"
 log "Building tests/stack-usage --features paths (release, $TARGET)..."
-(cd "$CRATE" && cargo build --release --locked --quiet --features paths \
-    --target-dir target/paths >&2)
+(cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" \
+    --target-dir "$CRATE/target/paths" --features paths >&2)
 ELF_PATHS="$CRATE/target/paths/$TARGET/release/stack-usage"
 
 find_qemu
