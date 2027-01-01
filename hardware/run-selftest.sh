@@ -105,6 +105,19 @@ block() { for i in 0 1 2; do echo "RUN scn=k_sin sqrt=off sin=$1 cos=off line=of
 { cat "$log"; block off; echo 'OK opt sin=on'; echo END; block on; echo 'END n=3'; } >"$tmp/noend-opt.log"
 { cat "$log"; echo 'ERR unknown scenario'; echo END; } >"$tmp/refused.log"
 { echo 'READY board=frdm-mcxa153 backend=floating-point'; cat "$ref"; } >"$tmp/backend.ref"
+# Logs and references that match but cannot be right.
+one() { sed "/name=bar6/s/$1/" "$log"; } # changes the bar6 line only
+sed 's/^READY board=frdm-mcxa153/READY board=m5stack-core-basic/' "$log" >"$tmp/other-ready.log"
+one 'board=frdm-mcxa153/board=m5stack-core-basic' >"$tmp/other-run.log"
+one 'cycles=[0-9]*/cycles=0' >"$tmp/time0.log"
+one 'cycles=[0-9]*/cycles=-5' >"$tmp/timeneg.log"
+one 'cycles=[0-9]*/cycles=4294967296' >"$tmp/timebig.log"
+one 'cycles=/cyces=' >"$tmp/timelost.log"
+one 'name=/nme=' >"$tmp/lostname.log"
+grep -v '^READY' "$log" >"$tmp/noready.log"
+{ cat "$log"; grep '^READY' "$log"; } >"$tmp/boots.log"
+grep -v 'name=pie5\|^END' "$ref" >"$tmp/cut.ref"
+: >"$tmp/empty.ref"
 # A NUL byte, as a serial line can deliver one, behind the last field of every RUN line.
 sed 's/lit=[0-9]*/&\x00/' "$log" >"$tmp/nul.log"
 # The reference itself is a valid log.
@@ -168,6 +181,23 @@ for a in "${awks[@]}"; do
     expect "[$a] check: another backend only warns" 0 \
         '^WARN backend=micromath \(reference floating-point\)$' \
         env PATH="$p" "$run" check frdm-mcxa153 "$log" "$tmp/backend.ref"
+    broken "READY of another board" other-ready '^ERROR the log is of another board: READY board=m5stack-core-basic '
+    broken "a RUN line of another board" other-run '^ERROR bar6 board=m5stack-core-basic '
+    broken "a time of 0" time0 '^ERROR bar6 has an impossible cycles=0$'
+    broken "a negative time" timeneg '^ERROR bar6 has an impossible cycles=-5$'
+    broken "a time above 32 bits" timebig '^ERROR bar6 has an impossible cycles=4294967296$'
+    broken "no time" timelost '^ERROR bar6 has an impossible cycles=$'
+    broken "a lost scenario name has a readable NOREF" lostname '^NOREF \(none\)$'
+    expect "[$a] check: no READY line warns" 0 '^WARN no "READY board=" line' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/noready.log" "$ref"
+    expect "[$a] check: two boots warn" 0 '^WARN the log has 2 boots' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/boots.log" "$ref"
+    expect "[$a] check: a cut reference and a log that lacks the same line" 1 '^ERROR the reference is cut off' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/missing.log" "$tmp/cut.ref"
+    expect "[$a] check: a board log as the reference" 1 '^ERROR the reference holds measured times' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$tmp/draw.log" "$tmp/draw.log"
+    expect "[$a] check: an empty reference is named" 1 '^ERROR the reference has no RUN line' \
+        env PATH="$p" "$run" check frdm-mcxa153 "$log" "$tmp/empty.ref"
     expect "[$a] check: no RUN line" 1 '^ERROR the log has no RUN line' \
         env PATH="$p" "$run" check frdm-mcxa153 "$tmp/norun.log" "$ref"
     expect "[$a] check: NUL at the end of a RUN line" 0 '^check frdm-mcxa153: 3 match, 0 bad' \
@@ -475,6 +505,132 @@ if command -v script >/dev/null; then
         done
     done
 
+    # Sessions that go wrong. The fake board answers with the function `answer`
+    # of the file $BAD_FW.
+    bad=$tmp/bad
+    mkdir -p "$bad/sys/bus/usb/devices/7-7"
+    cat >"$bad/probe-rs" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" = --version ] && { echo "probe-rs 0.32.0 (fake)"; exit 0; }
+echo "$$" >"$FAKE_DIR/pid"
+cat "${@: -1}" >"$FAKE_DIR/flashed"
+stty raw -echo
+ready='READY board=frdm-mcxa153 backend=micromath\r\n'
+. "$BAD_FW"
+printf "$ready"
+line=
+while IFS= read -r -n1 -d '' c; do
+    [[ $c == [$'\r\n'] ]] || { line+=$c; continue; }
+    answer
+    line=
+done
+EOF
+    # State is a word in $FAKE_DIR/usb: attached or detached.
+    cat >"$bad/usbip" <<'EOF'
+#!/usr/bin/env bash
+case $1 in
+attach)
+    if [ -n "${FAKE_SLOW_ATTACH:-}" ]; then trap '' INT; echo yes >"$FAKE_DIR/attaching"; sleep 1; fi
+    echo attached >"$FAKE_DIR/usb" ;;
+detach) [ -z "${FAKE_STUCK:-}" ] || exit 1; echo detached >"$FAKE_DIR/usb" ;;
+port)
+    [ "$(cat "$FAKE_DIR/usb")" != attached ] || printf 'Port 05: <Port in Use> at High Speed\n  7-7 -> usbip://frdm-mcxa153-console:3240/1-1\n' ;;
+esac
+EOF
+    chmod +x "$bad/probe-rs" "$bad/usbip"
+    echo given >"$bad/elf"
+    badenv=(FAKE_DIR="$bad" BAD_FW="$bad/fw" PROBE_RS="$bad/probe-rs" ESPFLASH=false
+        USBIP="$bad/usbip" SUDO="$tmp/sudo" RUN_SYSFS="$bad/sys" RUN_ELF="$bad/elf"
+        RUN_READY_TIMEOUT=20 RUN_CMD_TIMEOUT=5)
+    # bad_run <name> <exit code> <pattern> <out|err> <answer code> <commands> [VAR=value...]
+    bad_run() {
+        local name=$1 want=$2 pattern=$3 where=$4 rc=0
+        printf 'answer() {\n%s\n}\n' "$5" >"$bad/fw"
+        echo detached >"$bad/usb"
+        env "${badenv[@]}" "${@:7}" timeout 30 "$run" frdm-mcxa153 "$6" >"$bad/out" 2>"$bad/err" || rc=$?
+        if [ "$rc" = "$want" ] && grep -q -- "$pattern" "$bad/$where"; then
+            pass "run: $name"
+        else
+            fail "run: $name (exit $rc, wanted $want and '$pattern')"
+            sed 's/^/     | /' "$bad/out" "$bad/err"
+        fi
+    }
+    # shellcheck disable=SC2016 # expanded by the fake board
+    {
+        bad_run "a restart between two commands" 2 'the firmware restarted: READY board=' err \
+            'printf "OK %s\r\nEND\r\n" "$line"; [ "$line" != "opt sqrt on" ] || printf "$ready"' \
+            'opt sqrt on; run 25'
+        bad_run "run 25 arrives as run 2" 1 "BAD: 'run 25' was answered with 'END n=2'" err \
+            'printf "END n=2\r\n"' 'run 25'
+        bad_run "reps=20 arrives as reps=2" 1 "BAD: 'std reps=20' ran another number" err \
+            'printf "RUN board=frdm-mcxa153 name=a reps=2 ok=1 \r\nEND\r\n"' 'std reps=20'
+        bad_run "ERR draw failed" 1 "BAD: 'run 5': a draw failed" err \
+            'printf "ERR draw failed\r\nEND\r\n"' 'run 5'
+        bad_run "ok=0" 1 "BAD: 'std': a draw failed" err \
+            'printf "RUN board=frdm-mcxa153 name=a reps=1 ok=0 cycles=1\r\nEND\r\n"' 'std'
+        bad_run "a refused command is reported" 0 "warning: 'bogus' was refused: ERR unknown" err \
+            'printf "ERR unknown command\r\nEND\r\n"' 'bogus'
+        bad_run "END n=25 in two pieces" 0 '^END n=25$' out \
+            'printf "END n=2"; sleep 1; printf "5\r\n"' 'run 25'
+        bad_run "a failed detach is reported" 0 'NOT detached' err 'printf "END\r\n"' std FAKE_STUCK=1
+    }
+
+    # An old image in the crate directory while cargo builds somewhere else.
+    # A copy of run.sh: the real crate directory stays as it is.
+    old=$bad/tree/hardware/frdm-mcxa153/target/thumbv8m.main-none-eabi/release
+    mkdir -p "$old"
+    cp "$run" "$bad/tree/hardware/"
+    echo old >"$old/frdm-mcxa153-measure"
+    cat >"$bad/cargo" <<'EOF'
+#!/usr/bin/env bash
+out=${CARGO_TARGET_DIR:-target}/thumbv8m.main-none-eabi/release
+mkdir -p "$out"
+echo new >"$out/frdm-mcxa153-measure"
+EOF
+    chmod +x "$bad/cargo"
+    run=$bad/tree/hardware/run.sh bad_run "CARGO_TARGET_DIR is set" 0 '^END$' out 'printf "END\r\n"' std \
+        RUN_ELF= CARGO="$bad/cargo" CARGO_TARGET_DIR="$bad/elsewhere"
+    if [ "$(cat "$bad/flashed")" = new ]; then
+        pass "run: CARGO_TARGET_DIR: the new image is flashed"
+    else
+        fail "run: CARGO_TARGET_DIR: the $(cat "$bad/flashed") image was flashed"
+    fi
+
+    # Ctrl-C, to the process group as a terminal sends it.
+    # ctrl_c <name> <file to wait for> <seconds more> [VAR=value...]
+    ctrl_c() {
+        local name=$1 file=$2 more=$3 pid
+        echo detached >"$bad/usb"
+        : >"$bad/pid"
+        set -m
+        env --default-signal=INT "${badenv[@]}" "${@:4}" "$run" frdm-mcxa153 std >"$bad/out" 2>"$bad/err" &
+        pid=$!
+        set +m
+        for _ in $(seq 100); do [ -s "$file" ] && break; sleep 0.1; done
+        sleep "$more"
+        kill -INT -- "-$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        if [ -s "$file" ] && [ "$(cat "$bad/usb")" = detached ] &&
+            ! { [ -s "$bad/pid" ] && kill -0 "$(cat "$bad/pid")" 2>/dev/null; }; then
+            pass "run: Ctrl-C $name: detached, no tool left"
+        else
+            fail "run: Ctrl-C $name: still attached or probe-rs left"
+            sed 's/^/     | /' "$bad/err"
+            [ ! -s "$bad/pid" ] || kill -KILL "$(cat "$bad/pid")" 2>/dev/null || true
+        fi
+    }
+    if env --default-signal=INT true 2>/dev/null; then
+        ctrl_c "during the attach" "$bad/attaching" 0.3 FAKE_SLOW_ATTACH=1
+        # After the last END, while probe-rs takes two seconds to stop.
+        cat >"$bad/fw" <<'EOF'
+trap 'sleep 2; exit 0' TERM
+answer() { printf 'END\r\n'; echo yes >"$FAKE_DIR/answered"; }
+EOF
+        ctrl_c "during the cleanup" "$bad/answered" 1
+    else
+        printf 'skip run: Ctrl-C (env has no --default-signal)\n'
+    fi
+
     # A session that never says READY times out and is cleaned up.
     cat >"$tmp/mute" <<'EOF'
 #!/usr/bin/env bash
@@ -536,7 +692,7 @@ echo 'INFO nothing measured' >"$tmp/empty.ref"
 expect "check: a reference without RUN line" 1 '^ERROR the reference has no RUN line' \
     "$run" check frdm-mcxa153 "$log" "$tmp/empty.ref"
 sed 's/board=frdm-mcxa153/board=m5stack-core-basic/' "$log" >"$tmp/foreign.log"
-expect "check: a log of another board is warned about" 0 '^WARN pie5 board=m5stack-core-basic ' \
+expect "check: a log of another board is refused" 1 '^ERROR pie5 board=m5stack-core-basic ' \
     "$run" check frdm-mcxa153 "$tmp/foreign.log" "$ref"
 
 # Usage errors exit 2 (1 means "the check failed").
