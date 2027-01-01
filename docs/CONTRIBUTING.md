@@ -459,14 +459,13 @@ Before pushing the tag:
    git push origin <commit>:refs/heads/check-X.Y.Z
    gh workflow run gate.yml --ref check-X.Y.Z
    gh workflow run nightly.yml --ref check-X.Y.Z -f weekly=true
-   gh workflow run frdm-emulator.yml --ref check-X.Y.Z
    gh workflow run msrv-images.yml --ref check-X.Y.Z
    ```
    List the runs, with the full hash of the commit:
    ```bash
    gh run list --commit <commit> --event workflow_dispatch --limit 50
    ```
-   There must be four runs, and all must succeed. Skipped or queued checks have
+   There must be three runs, and all must succeed. Skipped or queued checks have
    not passed, and neither have cancelled ones: wait, or start the run again.
    Also look at all the checks of the commit, those of pushes too, on
    `https://github.com/signal-slot/embedded-charts/commits/<commit>`: none may
@@ -477,9 +476,9 @@ Before pushing the tag:
    many hours. Its job stops after 360 minutes; if that cancels it, run all of
    its checks on your machine instead, on the release commit
    (`bash scripts/ci/nightly.sh --weekly`, on Linux; it installs what is missing,
-   packages with `sudo`). `frdm-emulator.yml` runs the FRDM firmware in QEMU and
-   `msrv-images.yml` checks that the board and emulator images are not empty with
-   Rust 1.88.0; the gate and nightly scripts do neither. Then delete the branch:
+   packages with `sudo`). `msrv-images.yml` checks that the board and emulator
+   images are not empty with Rust 1.88.0; the gate and nightly scripts do not.
+   Then delete the branch:
    ```bash
    git push origin :refs/heads/check-X.Y.Z
    ```
