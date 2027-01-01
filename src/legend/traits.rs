@@ -28,6 +28,13 @@ pub trait Legend<C: PixelColor> {
     fn position(&self) -> crate::legend::position::LegendPosition;
 
     /// Set the legend position
+    ///
+    /// In the legends of this crate this does not move the drawn legend: the
+    /// value is stored and [`position`](Self::position) returns it, but only
+    /// the viewport given to [`render`](LegendRenderer::render) places the
+    /// legend.
+    /// [`PositionCalculator::calculate_legend_rect`](crate::legend::PositionCalculator::calculate_legend_rect)
+    /// turns a position into such a viewport.
     fn set_position(&mut self, position: crate::legend::position::LegendPosition);
 
     /// Get the legend orientation

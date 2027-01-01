@@ -613,6 +613,8 @@ pub struct CustomLayoutParams {
     /// This currently has no effect: nothing reads it.
     pub text_offset: Point,
     /// Whether to use automatic layout
+    ///
+    /// This currently has no effect: nothing reads it.
     pub auto_layout: bool,
 }
 
@@ -1044,6 +1046,8 @@ impl CustomLayoutParams {
     }
 
     /// Set the text offset
+    ///
+    /// This currently has no effect: the value is stored, but nothing reads it.
     #[must_use]
     pub fn with_text_offset(mut self, text_offset: Point) -> Self {
         self.text_offset = text_offset;
@@ -1051,6 +1055,8 @@ impl CustomLayoutParams {
     }
 
     /// Set the auto layout
+    ///
+    /// This currently has no effect: the value is stored, but nothing reads it.
     #[must_use]
     pub fn with_auto_layout(mut self, auto_layout: bool) -> Self {
         self.auto_layout = auto_layout;

@@ -3,6 +3,10 @@
 use embedded_graphics::prelude::*;
 
 /// Font configuration for text rendering
+///
+/// This currently has no effect on drawing: no chart, legend or render function
+/// in this crate takes a `FontConfig`. Creating or changing one changes nothing
+/// that the crate draws; its fields are only there for your own code to read.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct FontConfig<C: PixelColor> {
