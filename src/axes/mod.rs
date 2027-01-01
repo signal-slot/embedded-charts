@@ -129,7 +129,7 @@ pub enum AxisPosition {
 }
 
 /// Common axis configuration
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct AxisConfig<T> {
     /// Minimum value of the axis

@@ -186,10 +186,10 @@ pub fn embedded_charts::axes::LinearAxis<T, C>::required_space(&self) -> u32
 pub fn embedded_charts::axes::LinearAxis<T, C>::style(&self) -> &Self::Style
 pub fn embedded_charts::axes::LinearAxis<T, C>::tick_generator(&self) -> &Self::TickGenerator
 pub fn embedded_charts::axes::LinearAxis<T, C>::transform_value(&self, T, embedded_graphics_core::primitives::rectangle::Rectangle) -> i32
-impl<T: core::clone::Clone, C: core::clone::Clone + embedded_graphics_core::pixelcolor::PixelColor> core::clone::Clone for embedded_charts::axes::LinearAxis<T, C>
-pub fn embedded_charts::axes::LinearAxis<T, C>::clone(&self) -> Self
 impl<T: core::fmt::Debug, C: core::fmt::Debug + embedded_graphics_core::pixelcolor::PixelColor> core::fmt::Debug for embedded_charts::axes::LinearAxis<T, C>
 pub fn embedded_charts::axes::LinearAxis<T, C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: core::marker::Copy, C: embedded_graphics_core::pixelcolor::PixelColor> core::clone::Clone for embedded_charts::axes::LinearAxis<T, C>
+pub fn embedded_charts::axes::LinearAxis<T, C>::clone(&self) -> Self
 pub mod embedded_charts::axes::presets
 pub mod embedded_charts::axes::presets
 pub mod embedded_charts::axes::presets
@@ -381,6 +381,7 @@ impl<C: core::clone::Clone + embedded_graphics_core::pixelcolor::PixelColor> cor
 pub fn embedded_charts::axes::AxisStyle<C>::clone(&self) -> Self
 impl<C: core::fmt::Debug + embedded_graphics_core::pixelcolor::PixelColor> core::fmt::Debug for embedded_charts::axes::AxisStyle<C>
 pub fn embedded_charts::axes::AxisStyle<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<C: core::marker::Copy + embedded_graphics_core::pixelcolor::PixelColor> core::marker::Copy for embedded_charts::axes::AxisStyle<C>
 impl<C> core::default::Default for embedded_charts::axes::AxisStyle<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor
 pub fn embedded_charts::axes::AxisStyle<C>::default() -> Self
 #[non_exhaustive] pub struct embedded_charts::axes::style::LabelStyle<C: embedded_graphics_core::pixelcolor::PixelColor>
@@ -401,6 +402,7 @@ impl<C: core::clone::Clone + embedded_graphics_core::pixelcolor::PixelColor> cor
 pub fn embedded_charts::axes::LabelStyle<C>::clone(&self) -> Self
 impl<C: core::fmt::Debug + embedded_graphics_core::pixelcolor::PixelColor> core::fmt::Debug for embedded_charts::axes::LabelStyle<C>
 pub fn embedded_charts::axes::LabelStyle<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<C: core::marker::Copy + embedded_graphics_core::pixelcolor::PixelColor> core::marker::Copy for embedded_charts::axes::LabelStyle<C>
 impl<C> core::default::Default for embedded_charts::axes::LabelStyle<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor
 pub fn embedded_charts::axes::LabelStyle<C>::default() -> Self
 #[non_exhaustive] pub struct embedded_charts::axes::style::TickStyle<C: embedded_graphics_core::pixelcolor::PixelColor>
@@ -419,6 +421,7 @@ impl<C: core::clone::Clone + embedded_graphics_core::pixelcolor::PixelColor> cor
 pub fn embedded_charts::axes::TickStyle<C>::clone(&self) -> Self
 impl<C: core::fmt::Debug + embedded_graphics_core::pixelcolor::PixelColor> core::fmt::Debug for embedded_charts::axes::TickStyle<C>
 pub fn embedded_charts::axes::TickStyle<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<C: core::marker::Copy + embedded_graphics_core::pixelcolor::PixelColor> core::marker::Copy for embedded_charts::axes::TickStyle<C>
 impl<C> core::default::Default for embedded_charts::axes::TickStyle<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor
 pub fn embedded_charts::axes::TickStyle<C>::default() -> Self
 pub mod embedded_charts::axes::ticks
@@ -640,6 +643,7 @@ impl<T: core::clone::Clone> core::clone::Clone for embedded_charts::axes::AxisCo
 pub fn embedded_charts::axes::AxisConfig<T>::clone(&self) -> Self
 impl<T: core::fmt::Debug> core::fmt::Debug for embedded_charts::axes::AxisConfig<T>
 pub fn embedded_charts::axes::AxisConfig<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: core::marker::Copy> core::marker::Copy for embedded_charts::axes::AxisConfig<T>
 impl<T> core::default::Default for embedded_charts::axes::AxisConfig<T> where T: core::default::Default + core::marker::Copy + core::cmp::PartialOrd
 pub fn embedded_charts::axes::AxisConfig<T>::default() -> Self
 #[non_exhaustive] pub struct embedded_charts::axes::AxisStyle<C: embedded_graphics_core::pixelcolor::PixelColor>
@@ -664,6 +668,7 @@ impl<C: core::clone::Clone + embedded_graphics_core::pixelcolor::PixelColor> cor
 pub fn embedded_charts::axes::AxisStyle<C>::clone(&self) -> Self
 impl<C: core::fmt::Debug + embedded_graphics_core::pixelcolor::PixelColor> core::fmt::Debug for embedded_charts::axes::AxisStyle<C>
 pub fn embedded_charts::axes::AxisStyle<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<C: core::marker::Copy + embedded_graphics_core::pixelcolor::PixelColor> core::marker::Copy for embedded_charts::axes::AxisStyle<C>
 impl<C> core::default::Default for embedded_charts::axes::AxisStyle<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor
 pub fn embedded_charts::axes::AxisStyle<C>::default() -> Self
 pub struct embedded_charts::axes::CustomAxisBuilder<T, C: embedded_graphics_core::pixelcolor::PixelColor>
@@ -738,6 +743,7 @@ impl<C: core::clone::Clone + embedded_graphics_core::pixelcolor::PixelColor> cor
 pub fn embedded_charts::axes::LabelStyle<C>::clone(&self) -> Self
 impl<C: core::fmt::Debug + embedded_graphics_core::pixelcolor::PixelColor> core::fmt::Debug for embedded_charts::axes::LabelStyle<C>
 pub fn embedded_charts::axes::LabelStyle<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<C: core::marker::Copy + embedded_graphics_core::pixelcolor::PixelColor> core::marker::Copy for embedded_charts::axes::LabelStyle<C>
 impl<C> core::default::Default for embedded_charts::axes::LabelStyle<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor
 pub fn embedded_charts::axes::LabelStyle<C>::default() -> Self
 pub struct embedded_charts::axes::LinearAxis<T, C: embedded_graphics_core::pixelcolor::PixelColor>
@@ -765,10 +771,10 @@ pub fn embedded_charts::axes::LinearAxis<T, C>::required_space(&self) -> u32
 pub fn embedded_charts::axes::LinearAxis<T, C>::style(&self) -> &Self::Style
 pub fn embedded_charts::axes::LinearAxis<T, C>::tick_generator(&self) -> &Self::TickGenerator
 pub fn embedded_charts::axes::LinearAxis<T, C>::transform_value(&self, T, embedded_graphics_core::primitives::rectangle::Rectangle) -> i32
-impl<T: core::clone::Clone, C: core::clone::Clone + embedded_graphics_core::pixelcolor::PixelColor> core::clone::Clone for embedded_charts::axes::LinearAxis<T, C>
-pub fn embedded_charts::axes::LinearAxis<T, C>::clone(&self) -> Self
 impl<T: core::fmt::Debug, C: core::fmt::Debug + embedded_graphics_core::pixelcolor::PixelColor> core::fmt::Debug for embedded_charts::axes::LinearAxis<T, C>
 pub fn embedded_charts::axes::LinearAxis<T, C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: core::marker::Copy, C: embedded_graphics_core::pixelcolor::PixelColor> core::clone::Clone for embedded_charts::axes::LinearAxis<T, C>
+pub fn embedded_charts::axes::LinearAxis<T, C>::clone(&self) -> Self
 pub struct embedded_charts::axes::LinearAxisBuilder<T, C: embedded_graphics_core::pixelcolor::PixelColor>
 impl<T, C> embedded_charts::axes::LinearAxisBuilder<T, C> where T: embedded_charts::axes::AxisValue, C: embedded_graphics_core::pixelcolor::PixelColor + core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565>
 pub fn embedded_charts::axes::LinearAxisBuilder<T, C>::build(self) -> core::result::Result<embedded_charts::axes::LinearAxis<T, C>, embedded_charts::error::ChartError>
@@ -907,6 +913,7 @@ impl<C: core::clone::Clone + embedded_graphics_core::pixelcolor::PixelColor> cor
 pub fn embedded_charts::axes::TickStyle<C>::clone(&self) -> Self
 impl<C: core::fmt::Debug + embedded_graphics_core::pixelcolor::PixelColor> core::fmt::Debug for embedded_charts::axes::TickStyle<C>
 pub fn embedded_charts::axes::TickStyle<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<C: core::marker::Copy + embedded_graphics_core::pixelcolor::PixelColor> core::marker::Copy for embedded_charts::axes::TickStyle<C>
 impl<C> core::default::Default for embedded_charts::axes::TickStyle<C> where C: core::convert::From<embedded_graphics_core::pixelcolor::rgb_color::Rgb565> + embedded_graphics_core::pixelcolor::PixelColor
 pub fn embedded_charts::axes::TickStyle<C>::default() -> Self
 pub trait embedded_charts::axes::Axis<T, C: embedded_graphics_core::pixelcolor::PixelColor>

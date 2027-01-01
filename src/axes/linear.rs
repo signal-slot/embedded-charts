@@ -199,7 +199,7 @@ pub(crate) fn drawable_stroke_width(start: Point, end: Point, width: u32) -> u32
 }
 
 /// Linear axis implementation with automatic tick generation
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct LinearAxis<T, C: PixelColor> {
     /// Axis configuration
     config: AxisConfig<T>,
@@ -209,6 +209,23 @@ pub struct LinearAxis<T, C: PixelColor> {
     style: AxisStyle<C>,
     /// Axis renderer
     renderer: DefaultAxisRenderer<C>,
+}
+
+// Not derived: the derived `clone` writes the axis field by field into its
+// destination, such as a chart builder. That hides from the compiler which
+// axis options are off, and a program that clones an axis then links the
+// drawing code for all of them. Copying the configuration and the style as
+// whole values, inlined into the caller, keeps them known.
+impl<T: Copy, C: PixelColor> Clone for LinearAxis<T, C> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        Self {
+            config: self.config,
+            tick_generator: self.tick_generator.clone(),
+            style: self.style,
+            renderer: self.renderer.clone(),
+        }
+    }
 }
 
 /// Default axis renderer implementation

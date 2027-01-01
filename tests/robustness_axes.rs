@@ -322,7 +322,7 @@ fn regression_axis_edges_saturate() {
         (AxisOrientation::Vertical, AxisPosition::Right),
     ] {
         let axis = LinearAxis::<i32, Rgb565>::new(0, 10, o, p)
-            .with_style(style.clone())
+            .with_style(style)
             .show_labels(false)
             .show_grid(true);
         for vp in [
@@ -397,7 +397,7 @@ fn regression_empty_viewport_draws_nothing() {
         (AxisOrientation::Vertical, AxisPosition::Right),
     ] {
         let axis = LinearAxis::<i32, Rgb565>::new(0, 10, o, p)
-            .with_style(style.clone())
+            .with_style(style)
             .show_grid(true);
         for size in [Size::new(0, 0), Size::new(0, 50), Size::new(50, 0)] {
             let empty = Rectangle::new(plot.top_left, size);

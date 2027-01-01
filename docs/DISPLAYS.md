@@ -113,7 +113,7 @@ let x = LinearAxisBuilder::new(AxisOrientation::Horizontal, AxisPosition::Bottom
     .range(0.0, 11.0)
     .tick_count(3)
     .show_labels(tall)
-    .style(style.clone())
+    .style(style)
     .build()?;
 let y = LinearAxisBuilder::new(AxisOrientation::Vertical, AxisPosition::Left)
     .range(15.0, 30.0)
