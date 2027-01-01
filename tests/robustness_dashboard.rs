@@ -344,3 +344,149 @@ fn clipping_target_dashboard_line_and_bar() {
         let _ = bar.draw(&data, bar.config(), cell(1), target);
     });
 }
+
+/// Areas of ordinary size that reach past `i32::MAX`.
+const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+];
+
+/// A legend with a background and a border.
+fn boxed_legend() -> embedded_charts::legend::StandardLegend<embedded_graphics::pixelcolor::Rgb565>
+{
+    use embedded_charts::legend::{
+        types::{LegendEntryType, StandardLegendEntry},
+        Legend, LegendStyle, StandardLegend,
+    };
+    use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+    let mut legend = StandardLegend::new(embedded_charts::legend::LegendPosition::Right);
+    let mut style = LegendStyle::<Rgb565>::default();
+    style.background.color = Some(Rgb565::BLACK);
+    style.background.border_color = Some(Rgb565::WHITE);
+    style.background.border_width = 1;
+    legend.set_style(style);
+    let bar = LegendEntryType::Bar {
+        color: Rgb565::RED,
+        border_color: None,
+        border_width: 0,
+    };
+    legend
+        .add_entry(StandardLegendEntry::new("label", bar).unwrap())
+        .unwrap();
+    legend
+}
+
+fn presets() -> [LayoutPreset; 8] {
+    [
+        LayoutPreset::Single,
+        LayoutPreset::SideBySide,
+        LayoutPreset::Stacked,
+        LayoutPreset::Quadrants,
+        LayoutPreset::ThreeColumns,
+        LayoutPreset::ThreeRows,
+        LayoutPreset::Grid3x3,
+        LayoutPreset::Grid4x4,
+    ]
+}
+
+/// A legend in every cell of every preset, and in a spanning cell, all drawn
+/// through a `PanelTarget` too.
+#[test]
+fn preset_cells_in_areas_past_the_limit() {
+    use embedded_charts::dashboard::PanelTarget;
+    use embedded_charts::legend::{LegendRenderer, StandardLegendRenderer};
+    use embedded_graphics::pixelcolor::Rgb565;
+    let legend = boxed_legend();
+    let renderer = StandardLegendRenderer::<Rgb565>::new();
+    for preset in presets() {
+        let layout = preset.to_layout();
+        let DashboardLayout::Grid(grid) = layout else {
+            panic!("every preset is a grid");
+        };
+        let cells = usize::from(grid.rows) * usize::from(grid.cols);
+        for spacing in [0, 4] {
+            assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                let auto = layout
+                    .calculate_viewports(viewport, cells, spacing)
+                    .unwrap();
+                let spanning = [GridPosition::with_span(0, 0, grid.rows, grid.cols)];
+                let spanned = grid
+                    .calculate_viewports::<1>(viewport, &spanning, spacing)
+                    .unwrap();
+                let mut panel = PanelTarget::new(target);
+                for cell in auto.iter().chain(&spanned) {
+                    renderer.render(&legend, *cell, &mut panel).unwrap();
+                }
+                panel.finish().unwrap();
+            });
+        }
+    }
+}
+
+/// The areas a `ChartLayout` reserves, each with a legend in it.
+#[test]
+fn chart_layout_areas_past_the_limit() {
+    use embedded_charts::legend::{LegendRenderer, StandardLegendRenderer};
+    use embedded_graphics::pixelcolor::Rgb565;
+    let legend = boxed_legend();
+    let renderer = StandardLegendRenderer::<Rgb565>::new();
+    for position in [
+        LegendPosition::Top,
+        LegendPosition::Bottom,
+        LegendPosition::Left,
+        LegendPosition::Right,
+    ] {
+        assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+            let layout = ChartLayout::new(viewport)
+                .with_margins(Margins::all(4))
+                .with_title(20)
+                .unwrap()
+                .with_legend(position, Size::new(60, 40))
+                .unwrap()
+                .with_x_axis(20)
+                .unwrap()
+                .with_y_axis(30)
+                .unwrap();
+            layout.validate().unwrap();
+            let areas = [
+                layout.title_area,
+                layout.legend_area,
+                layout.x_axis_area,
+                layout.y_axis_area,
+                Some(layout.chart_area()),
+            ];
+            for area in areas.into_iter().flatten() {
+                renderer.render(&legend, area, target).unwrap();
+            }
+        });
+    }
+}
+
+/// The line and bar panels of a 2x2 dashboard.
+#[cfg(all(feature = "line", feature = "bar"))]
+#[test]
+fn line_and_bar_panels_past_the_limit() {
+    use embedded_charts::chart::traits::{Chart, ChartBuilder};
+    use embedded_charts::chart::{BarChart, LineChart};
+    use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+    let line = LineChart::<Rgb565>::builder()
+        .background_color(Rgb565::BLACK)
+        .build()
+        .unwrap();
+    let bar = BarChart::<Rgb565>::builder()
+        .background_color(Rgb565::BLACK)
+        .build()
+        .unwrap();
+    let dashboard = SimpleDashboard::new(2, 2, 4);
+    assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+        let data = clipping_series();
+        let mut panel = embedded_charts::dashboard::PanelTarget::new(target);
+        for row in 0..2 {
+            let cell = |column| dashboard.get_viewport(GridPosition::new(row, column), viewport);
+            let _ = line.draw(&data, line.config(), cell(0), &mut panel);
+            let _ = bar.draw(&data, bar.config(), cell(1), &mut panel);
+        }
+        panel.finish().unwrap();
+    });
+}
