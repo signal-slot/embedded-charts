@@ -3108,6 +3108,83 @@ mod tests {
             }
         }
 
+        /// A short zone drawn as one segment keeps its own end also where the
+        /// zones before it have used up the kept end points. The fixed-point
+        /// backends are the ones where a point between its ends differs.
+        #[test]
+        fn test_short_zone_beyond_the_kept_points() {
+            for (start, end) in [(121.0, 183.0), (177.0, 183.2)] {
+                let mut chart = chart(GaugeType::FullCircle, 1, 8, 8);
+                chart.value_range = ValueRange {
+                    min: 0.0,
+                    max: 360.0,
+                };
+                let zones = &mut chart.style.threshold_zones;
+                zones.truncate(3);
+                for (zone, (from, to)) in
+                    zones
+                        .iter_mut()
+                        .zip([(0.0, 360.0), (0.0, 360.0), (start, end)])
+                {
+                    (zone.start, zone.end) = (from, to);
+                }
+                let points = (0..3).map(|n| chart.arc_stroke(n).unwrap().segments + 1);
+                assert!(points.sum::<u32>() as usize > MAX_ARC_POINTS);
+                compare(&chart, Point::new(100, 100), Point::zero());
+            }
+        }
+
+        /// The widest stroke is the last whose width plus one, times the
+        /// longest chord, is at most `MAX_STROKE_PRODUCT`: also for a chord
+        /// that divides the limit (10) or the number after it (17).
+        #[test]
+        fn test_widest_stroke_for_a_chord() {
+            for (radius, chord) in [(72, 10), (143, 17)] {
+                let fits = |width| {
+                    let mut chart = chart(GaugeType::FullCircle, radius, width, 1);
+                    chart.style.threshold_zones.clear();
+                    let bounds = Rectangle::new(Point::zero(), Size::new(320, 240));
+                    chart.segments_drawable(Point::new(160, 120), bounds)
+                };
+                let widest = MAX_STROKE_PRODUCT / chord - 1;
+                assert!(fits(widest), "chord {chord}");
+                assert!(!fits(widest + 1), "chord {chord}");
+            }
+        }
+
+        /// A zone that covers nothing does not hide the zones after it on the
+        /// exact ring.
+        #[test]
+        fn test_ring_draws_the_zones_after_an_empty_one() {
+            let mut chart = chart(GaugeType::FullCircle, 40, 8, 8);
+            for start in [50.0, f32::NAN] {
+                chart.style.threshold_zones[0].start = start;
+                chart.style.threshold_zones[0].end = 50.0;
+                let mut frame = Frame::new(Point::zero());
+                chart
+                    .draw_arcs_ring(Point::new(100, 100), &mut frame)
+                    .unwrap();
+                let cyan = |c: &&Option<Rgb565>| **c == Some(Rgb565::CYAN);
+                assert!(frame.px.iter().flatten().filter(cyan).count() > 0);
+            }
+        }
+
+        /// Up to 45 degrees a direction is the backend's cosine and sine,
+        /// rounded, and from there to 90 degrees its mirror image.
+        #[test]
+        fn test_direction_is_the_rounded_octant() {
+            for i in 1..=45 * 64 {
+                let degrees = i as f32 / 64.0;
+                let (c, s) = octant_cos_sin(degrees);
+                let scaled = |v: f32| (v as f64 * DIRECTION_SCALE as f64).round() as i32;
+                let (c, s) = (scaled(c), scaled(s));
+                assert_eq!(direction(degrees), (c, s), "{degrees}");
+                if degrees < 45.0 {
+                    assert_eq!(direction(90.0 - degrees), (s, c), "90 - {degrees}");
+                }
+            }
+        }
+
         /// Gauges whose segments embedded-graphics cannot stroke, or that
         /// would take unbounded time, get the ring instead.
         #[test]
@@ -3445,6 +3522,49 @@ mod tests {
                     .unwrap();
                 assert!(hub.pixels == circle.pixels, "radius {radius} at {center}");
             }
+        }
+    }
+
+    /// A hidden hub draws nothing, and the largest reaches 8192 pixels to
+    /// each side, whatever its radius.
+    #[test]
+    fn test_hidden_and_largest_hub() {
+        let mut chart = GaugeChart::<Rgb565>::new();
+        chart.style.center_style.visible = false;
+        let mut hub = HubFrame::new();
+        chart.draw_center_hub(Point::new(48, 48), &mut hub).unwrap();
+        assert!(hub.fills.is_empty());
+
+        chart.style.center_style.visible = true;
+        for radius in [MAX_HUB_RADIUS, MAX_HUB_RADIUS + 1, u32::MAX] {
+            chart.style.center_style.radius = radius;
+            let mut hub = HubFrame::new();
+            let bounds = hub.bounding_box();
+            // Only the hub's left edge is on the target.
+            chart
+                .draw_center_hub(Point::new(48 + 8192, 48), &mut hub.clipped(&bounds))
+                .unwrap();
+            let row = &hub.pixels[48 * 96..49 * 96];
+            assert_eq!(row.iter().position(|&lit| lit), Some(48), "{radius}");
+        }
+    }
+
+    /// The end of a zone does not pass the end of the dial where
+    /// `start + (end - start)` rounds to more than `end`.
+    #[test]
+    fn test_zone_angles_stay_on_the_dial() {
+        for i in 1..=1000 {
+            let (start_angle, end_angle) = (i as f32 * -0.37, i as f32 * 0.11);
+            let chart = GaugeChart::<Rgb565>::builder()
+                .gauge_type(GaugeType::Custom {
+                    start_angle,
+                    end_angle,
+                })
+                .build()
+                .unwrap();
+            let (from, _) = chart.zone_angles(&chart.style.threshold_zones[0]).unwrap();
+            let (_, to) = chart.zone_angles(&chart.style.threshold_zones[2]).unwrap();
+            assert!(from >= start_angle && to <= end_angle, "{from}..{to}");
         }
     }
 
