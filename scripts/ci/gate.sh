@@ -231,7 +231,8 @@ hw_host_checks() {
 m5stack_boot() {
     need_esp
     need_pkgs libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0 shellcheck
-    shellcheck hardware/m5stack-boot-check.sh
+    shellcheck hardware/m5stack-boot-check.sh hardware/m5stack-kernels/*.sh
+    bash hardware/m5stack-kernels/compare-selftest.sh
     export CARGO_INCREMENTAL=0
     export QEMU_CACHE_DIR="$CI_ROOT/.cache/esp-qemu"
     export BOOT_LOG="$CI_REPORTS/m5stack-serial.log"
@@ -315,7 +316,8 @@ if changed hardware/; then
 else
     skip "hardware.yml jobs" "no change under hardware/"
 fi
-if changed hardware/m5stack-core-basic/ hardware/chart-bench/ hardware/m5stack-boot-check.sh hardware/m5stack-pixels/ hardware/run.sh src/ Cargo.toml; then
+if changed hardware/m5stack-core-basic/ hardware/chart-bench/ hardware/m5stack-boot-check.sh hardware/m5stack-pixels/ hardware/m5stack-kernels/ hardware/kernel-reference/ \
+    hardware/run.sh src/ Cargo.toml; then
     check "m5stack boot in QEMU (m5stack-boot.yml)" m5stack_boot
 else
     skip "m5stack boot in QEMU (m5stack-boot.yml)" "no change to its paths"
