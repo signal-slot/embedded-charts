@@ -36,9 +36,9 @@ use embedded_charts::{
     chart::{
         traits::{Chart, ChartBuilder, ChartConfig, Margins},
         AnimatedBarChart, AnimatedStackedBarChart, AnimatedStackedLineChart, BarChart, BarWidth,
-        ConnectionStyle, CurveChart, CurveChartBuilder, GaugeChart, LineChart,
-        LinePattern as ScatterPattern, MarkerShape, MarkerStyle, PieChart, PointShape,
-        ScatterChart, StackedBarWidth, StackedData,
+        CollisionSettings, CollisionStrategy, ColorMapping, ColorMappingStrategy, ConnectionStyle,
+        CurveChart, CurveChartBuilder, GaugeChart, LineChart, LinePattern as ScatterPattern,
+        MarkerShape, MarkerStyle, PieChart, PointShape, ScatterChart, StackedBarWidth, StackedData,
     },
     dashboard::{DashboardLayout, GridLayout, GridPosition, SimpleDashboard},
     data::{
@@ -50,10 +50,10 @@ use embedded_charts::{
             StreamingChartManager, StreamingConfig, StreamingDataPipeline, StreamingDataSource,
             UnifiedStreamingBuffer,
         },
-        validate_point, FloatBounds, OverflowMode, Point2D, PointRingBuffer, RingBufferConfig,
-        RingBufferEvent, StaticDataSeries,
+        validate_point, DataBounds, FloatBounds, OverflowMode, Point2D, PointRingBuffer,
+        RingBufferConfig, RingBufferEvent, StaticDataSeries,
     },
-    error::{ChartError, ChartResult, DataError, LayoutError},
+    error::{ChartError, ChartResult, DataError, LayoutError, RenderError},
     grid::{
         traits::{Grid, TickAlignedGrid},
         GridBuilder, GridSpacing, GridStyle, GridSystem, GridVisibility, TickBasedGrid,
@@ -329,6 +329,18 @@ fn nan_points() {
     }
 }
 
+fn nan_limits() {
+    for i in 0..4 {
+        let mut limits = [0.0, 1.0, 0.0, 1.0];
+        limits[i] = NAN;
+        let [min_x, max_x, min_y, max_y] = limits;
+        let result = DataBounds::new(min_x, max_x, min_y, max_y);
+        assert_eq!(result.map(|_| ()), Err(DataError::InvalidDataPoint));
+    }
+    assert!(DataBounds::new(1.0, 0.0, 0.0, 1.0).is_err());
+    assert!(DataBounds::new(-INF, INF, 0.0, 1.0).is_ok());
+}
+
 fn axis_limits() {
     let (across, bottom) = (AxisOrientation::Horizontal, AxisPosition::Bottom);
     let linear = |min, max| {
@@ -501,6 +513,20 @@ fn rate_of_change() {
     assert!(rate(1e-9, 1.0).is_some());
     assert_eq!(rate(1.0, f32::MAX), None);
     assert_eq!(rate(1.0, NAN), None);
+}
+
+fn average_in_window() {
+    let average = |x: f32, y: f32, count: usize| {
+        let mut ring = PointRingBuffer::<8>::new();
+        for _ in 0..count {
+            ring.push_point(Point2D::new(x, y)).unwrap();
+        }
+        let average = ring.moving_average(count).unwrap();
+        (average.x, average.y)
+    };
+    assert_eq!(average(16777215.0, 0.1, 5), (16777215.0, 0.1));
+    assert_eq!(average(1.0, 0.1, 7), (1.0, 0.1));
+    assert_eq!(average(3e38, -3e38, 2), (3e38, -3e38));
 }
 
 fn long_series_label() {
@@ -1153,6 +1179,73 @@ fn scatter_settings() {
         draw(&chart.build().unwrap(), &values(&[1.0]), 10).1.ink()
     };
     assert_ne!(marker(PointShape::Star), marker(PointShape::Circle));
+}
+
+fn reversed_axes() {
+    let axis = |from, to, orientation, position| LinearAxis::new(from, to, orientation, position);
+    // The columns and rows of the markers of one point.
+    let draw_point = |x: (f32, f32), y: (f32, f32)| {
+        let (bottom, left) = (AxisPosition::Bottom, AxisPosition::Left);
+        let chart = ScatterChart::builder()
+            .with_x_axis(axis(x.0, x.1, AxisOrientation::Horizontal, bottom))
+            .with_y_axis(axis(y.0, y.1, AxisOrientation::Vertical, left))
+            .point_color(Rgb565::MAGENTA);
+        let (result, screen) = draw(&chart.build().unwrap(), &series(&[(2.0, 3.0)]), 10);
+        assert_eq!(result, Ok(()));
+        let column = screen.of(Rgb565::MAGENTA)[0].0;
+        (column, screen.rows_of(Rgb565::MAGENTA).unwrap().0, screen)
+    };
+    let (up, down) = ((0.0, 10.0), (10.0, 0.0));
+    let (column, row, forward) = draw_point(up, up);
+    assert!(column < 40 && row > 50);
+    let (mirrored, same_row, across) = draw_point(down, up);
+    assert!(mirrored > 60 && same_row == row);
+    let (same_column, mirrored, _) = draw_point(up, down);
+    assert!(mirrored < 40 && same_column == column);
+    // Below the X axis only the forward one has ticks.
+    let ticks = |screen: &Screen| screen.ink().iter().filter(|p| p.0 > 15 && p.1 > 91).count();
+    assert!(ticks(&forward) > 0);
+    assert_eq!(ticks(&across), 0);
+}
+
+fn distance_colors() {
+    let colors = [Rgb565::RED, Rgb565::GREEN, Rgb565::BLUE, Rgb565::YELLOW];
+    // The colour of each point, found at its place on the screen.
+    let colors_of = |points: &[(f32, f32)], places: &[(i32, i32)]| {
+        let chart = ScatterChart::builder().with_color_mapping(ColorMapping {
+            colors: colors.into_iter().collect(),
+            strategy: ColorMappingStrategy::DistanceBased,
+        });
+        let (result, screen) = draw(&chart.build().unwrap(), &series(points), 10);
+        assert_eq!(result, Ok(()));
+        places.iter().map(|at| screen.0[at]).collect::<Vec<_>>()
+    };
+    let (low, middle, high) = ((10, 89), (49, 49), (89, 10));
+    let negative = [(-10.0, -10.0), (-5.0, -5.0), (0.0, 0.0)];
+    assert_eq!(
+        colors_of(&negative, &[low, middle, high]),
+        [Rgb565::YELLOW, Rgb565::GREEN, Rgb565::RED]
+    );
+    // (37, 7) is just below two thirds of the farthest distance.
+    let boundary = [(0.0, 0.0), (37.0, 7.0), (40.0, 40.0)];
+    assert_eq!(colors_of(&boundary, &[(83, 75)]), [Rgb565::GREEN]);
+}
+
+fn offset_inside() {
+    let chart = ScatterChart::builder()
+        .point_color(Rgb565::MAGENTA)
+        .with_collision_detection(CollisionSettings {
+            enabled: true,
+            min_distance: 8,
+            strategy: CollisionStrategy::Offset,
+        });
+    // The second point is in the lower right corner, and so is the third.
+    let data = series(&[(0.0, 10.0), (10.0, 0.0), (10.0, 0.0)]);
+    let (result, screen) = draw(&chart.build().unwrap(), &data, 10);
+    assert_eq!(result, Ok(()));
+    let markers = screen.of(Rgb565::MAGENTA);
+    assert!(markers.contains(&(81, 81)), "moved left and up");
+    assert!(markers.iter().all(|p| p.0 < 93 && p.1 < 93));
 }
 
 fn scatter_outside() {
@@ -1890,6 +1983,45 @@ fn shape_fills() {
     }
 }
 
+fn huge_fills() {
+    let gradient =
+        LinearGradient::simple(Rgb565::RED, Rgb565::BLUE, GradientDirection::Horizontal).unwrap();
+    let pattern = PatternFill::new(
+        Rgb565::RED,
+        Rgb565::BLUE,
+        PatternType::Checkerboard { size: 4 },
+    );
+    let draw = |size: u32, fill: &FillStyle<Rgb565>| {
+        let center = Point::new(50, 50);
+        let half = (size / 2) as i32;
+        let (a, b) = (Point::new(50 - half, 0), Point::new(50 + half, 0));
+        let c = Point::new(50, 99);
+        let mut screens = [(); 3].map(|()| Screen::default());
+        let [circle, triangle, diamond] = &mut screens;
+        let results = [
+            ChartRenderer::draw_circle(center, size / 2, None, Some(fill), circle),
+            PrimitiveRenderer::draw_triangle(a, b, c, None, Some(fill), triangle),
+            PrimitiveRenderer::draw_diamond(center, size, None, Some(fill), diamond),
+        ];
+        (results, screens.map(|screen| screen.0.len()))
+    };
+    let solid = FillStyle::solid(Rgb565::RED);
+    for fill in [
+        FillStyle::linear_gradient(gradient),
+        FillStyle::pattern(pattern),
+    ] {
+        let (results, pixels) = draw(1 << 19, &fill);
+        assert_eq!(results, [Ok(()), Ok(()), Ok(())]);
+        assert!(pixels.iter().all(|&n| n > 0));
+        let (results, pixels) = draw((1 << 20) + 2, &fill);
+        assert_eq!(results, [(); 3].map(|()| Err(RenderError::DrawingFailed)));
+        assert_eq!(pixels, [0; 3]);
+    }
+    let (results, pixels) = draw((1 << 20) + 2, &solid);
+    assert_eq!(results, [Ok(()), Ok(()), Ok(())]);
+    assert!(pixels.iter().all(|&n| n > 0));
+}
+
 fn gradient_edges() {
     let rectangle = Rectangle::new(Point::new(5, 5), Size::new(40, 40));
     let check = |screen: Screen| {
@@ -1950,13 +2082,14 @@ fn text_size() {
 
 /// The first cell of each row, in the order of the guide, and its check.
 #[rustfmt::skip]
-const ROWS: [(&str, fn()); 94] = [
+const ROWS: [(&str, fn()); 100] = [
     ("Ask `SimpleDashboard::get_all_viewports` or `DashboardLayout::calculate_viewports` for more panels than the grid has cells", too_many_panels),
     ("Call `calculate_bounds`, or `bounds()` on a series, when every point has a NaN coordinate", nan_bounds),
     ("Draw a `LineChart` or `CurveChart` with data in which no point is finite", no_finite_point),
     ("Draw a `ScatterChart` with data in which every point has a NaN coordinate", scatter_nan),
     ("Draw a `LineChart`, `CurveChart` or `ScatterChart` with a NaN or infinite value among finite ones", line_gap),
     ("Call `validate_point` with a NaN coordinate", nan_points),
+    ("Call `DataBounds::new` with a NaN limit", nan_limits),
     ("Call `LinearAxisBuilder::build` or `CustomAxisBuilder::build` with a NaN or infinite limit", axis_limits),
     ("Build a gauge with `value_range` where both ends are equal, one is NaN or infinite, or `max - min` overflows `f32`", gauge_ranges),
     ("Call `LinearScale::new`, `LogarithmicScale::new` or `AxisScale::new` with a limit or a logarithm base that is NaN or infinite", scale_limits),
@@ -1971,6 +2104,7 @@ const ROWS: [(&str, fn()); 94] = [
     ("Count ring-buffer events or `stats`", ring_events),
     ("Handle the ring-buffer event `BufferFull`, or read `overflow_count` in `OverflowMode::Callback`", buffer_full),
     ("Call `rate_of_change`", rate_of_change),
+    ("Call `moving_average` on a ring buffer", average_in_window),
     ("Push into a `UnifiedStreamingBuffer` or `StreamingDataSource` that is more than 80 % full, with the default `StreamingConfig` (`animations`)", full_streaming_buffer),
     ("Read `StreamingMetrics::dropped_points` (`animations`)", dropped_points),
     ("Read `avg_latency_us` or `avg_update_latency_us` of the streaming metrics (`animations`)", latency),
@@ -2006,6 +2140,9 @@ const ROWS: [(&str, fn()); 94] = [
     ("Draw a `CurveChart` with `closed(true)`, with `CatmullRom` and a `tension` other than 0.5, or with markers other than circles", curve_settings),
     ("Draw a `ScatterChart` with `Dashed` or `Dotted` connections, or with `PointShape::Star`", scatter_settings),
     ("Draw a `ScatterChart` with values outside the range of its axes", scatter_outside),
+    ("Draw a `ScatterChart` with an axis that runs from a higher value to a lower one, such as 10 to 0", reversed_axes),
+    ("Draw a `ScatterChart` with `ColorMappingStrategy::DistanceBased`", distance_colors),
+    ("Draw a `ScatterChart` with `CollisionStrategy::Offset`", offset_inside),
     ("Draw a `PieChart` without `anti_alias` in which only one value is above zero", single_value_pie),
     ("Draw a `PieChart` without `anti_alias` and with a radius that fits", full_pie_radius),
     ("Draw a `PieChart` with a radius that does not fit the viewport", pie_radius),
@@ -2041,6 +2178,7 @@ const ROWS: [(&str, fn()); 94] = [
     ("Call `ChartRenderer::draw_grid`", grid_inside_area),
     ("Draw with a `Dashed`, `Dotted` or `DashDot` line style through `ChartRenderer`", dashed_lines),
     ("Fill a rectangle, circle, triangle or diamond with a gradient or pattern through `ChartRenderer` or `PrimitiveRenderer`", shape_fills),
+    ("Fill a circle, triangle or diamond that is wider or higher than about 2^20 pixels with a gradient or a pattern", huge_fills),
     ("Draw a diagonal or radial gradient with `draw_linear_gradient_rect_rgb565` or `draw_radial_gradient_rect_rgb565`", gradient_edges),
     ("Draw a diamond or triangle with a stroke through `PrimitiveRenderer`", shape_outlines),
     ("Call `ClippingRenderer::clip_line`", clipped_line),
