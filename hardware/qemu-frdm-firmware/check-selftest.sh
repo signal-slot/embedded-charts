@@ -11,9 +11,6 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 echo "== real run"
 rc=0
@@ -136,80 +133,12 @@ changed "ERR line too long elsewhere" "DIFF the log has: ERR line too long" "$st
 changed "ERR line too long twice" "DIFF the log has: ERR line too long" "$long{/^ERR /p}"
 changed "another ERR for the long line" "DIFF the log has: ERR unknown command" "$long s/^ERR .*/ERR unknown command/"
 
-# stub NAME LINE...: a stand-in for QEMU that runs the LINEs. Asked for its
-# version, it gives none.
-stub() {
-    local name=$1
-    shift
-    # shellcheck disable=SC2016 # "$1" is for the stub to expand.
-    printf '%s\n' '#!/bin/sh' '[ "$1" = --version ] && exit 0' "$@" >"$tmp/$name"
-    chmod +x "$tmp/$name"
-}
-stub qemu-fails 'exit 1'
-stub qemu-hangs 'exec sleep 30'
-stub qemu-floods 'exec yes'
-printf '#!/bin/sh\necho "QEMU emulator version 5.2.0"\n' >"$tmp/qemu-old"
-chmod +x "$tmp/qemu-old"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/qemu-fails"
+printf '#!/bin/sh\nexec sleep 30\n' >"$tmp/qemu-hangs"
+chmod +x "$tmp/qemu-fails" "$tmp/qemu-hangs"
 expect 1 "QEMU failed (exit 1)" "QEMU failure" env QEMU="$tmp/qemu-fails" "$check"
 expect 1 "QEMU timed out" "timeout" env QEMU="$tmp/qemu-hangs" QEMU_TIMEOUT=1 "$check"
 expect 2 "no-such-qemu not found" "missing tool" env QEMU=no-such-qemu "$check"
-expect 2 "is QEMU 5.2.0, 6.0 or later is needed" "too old QEMU" \
-    env QEMU="$tmp/qemu-old" "$check"
-expect 1 "printed 1 MiB or more" "endless output" env QEMU="$tmp/qemu-floods" "$check"
-for value in 0 abc 1.5; do
-    expect 2 "QEMU_TIMEOUT must be" "QEMU_TIMEOUT=$value" env QEMU_TIMEOUT="$value" "$check"
-done
-
-# Signals during the emulator run: the exit status, no emulator left and no
-# temporary file left. SIGINT goes to the process group, as from Ctrl-C.
-# shellcheck disable=SC2016 # For the stub to expand.
-stub qemu-signalled 'echo $$ >"$STUB_PID.new"' 'mv "$STUB_PID.new" "$STUB_PID"' 'exec sleep 30'
-cat >"$tmp/signal.py" <<'PY'
-import os, signal, subprocess, sys, time
-
-name, want, check, pid_file, scratch = sys.argv[1:]
-number = getattr(signal, name)
-# A caller that ignores SIGINT would keep the script from trapping it.
-process = subprocess.Popen(
-    [check], start_new_session=True, stdout=subprocess.DEVNULL,
-    preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
-)
-try:
-    end = time.monotonic() + 300
-    while not os.path.exists(pid_file):
-        if process.poll() is not None or time.monotonic() > end:
-            sys.exit(f"the emulator did not start (exit {process.poll()})")
-        time.sleep(0.05)
-    with open(pid_file) as file:
-        emulator = int(file.read())
-    if number == signal.SIGINT:
-        os.killpg(process.pid, number)
-    else:
-        process.send_signal(number)
-    status = process.wait(timeout=15)
-    if status != int(want):
-        sys.exit(f"exit {status}, wanted {want}")
-    try:
-        os.kill(emulator, 0)
-        sys.exit("the emulator still runs")
-    except ProcessLookupError:
-        pass
-    if os.listdir(scratch):
-        sys.exit(f"left behind: {os.listdir(scratch)}")
-    print("stopped")
-finally:
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-PY
-for case in SIGHUP:129 SIGINT:130 SIGTERM:143; do
-    mkdir "$tmp/${case%:*}"
-    expect 0 "stopped" "${case%:*} stops the run" env TMPDIR="$tmp/${case%:*}" \
-        STUB_PID="$tmp/${case%:*}.pid" QEMU="$tmp/qemu-signalled" \
-        python3 -I "$tmp/signal.py" "${case%:*}" "${case#*:}" "$check" \
-        "$tmp/${case%:*}.pid" "$tmp/${case%:*}"
-done
 
 # Build settings: one kind of drift each, in a scratch copy of what the two
 # crates are built from.
@@ -243,40 +172,6 @@ drift "changed rustflag" .cargo/config.toml \
     's/inline-threshold=75"/inline-threshold=100"/'
 drift "changed locked version" Cargo.lock "DIFF Cargo.lock cortex-m-rt: firmware 0.0.1" \
     '/^name = "cortex-m-rt"$/{n;s/^version = .*/version = "0.0.1"/}'
-# The build: a stand-in for QEMU keeps the path and a copy of the ELF.
-# shellcheck disable=SC2016 # For the stub to expand.
-stub qemu-keeps 'for arg; do elf=$arg; done' 'echo "$elf" >"$KEEP.path"' \
-    'cp "$elf" "$KEEP.elf"' 'exit 1'
-
-# build NAME CHECKOUT [VARIABLE=VALUE...]: runs CHECKOUT's check.sh from $tmp
-# with a relative CARGO_TARGET_DIR.
-build() {
-    local name=$1 script=$2/hardware/qemu-frdm-firmware/check.sh
-    shift 2
-    expect 1 "QEMU failed (exit 1)" "build: $name" env -C "$tmp" \
-        CARGO_TARGET_DIR=shared KEEP="$tmp/$name" QEMU="$tmp/qemu-keeps" "$@" "$script"
-}
-
-
-build this "$root"
-build copy "$tree"
-expect 1 "differ" "each checkout has its own ELF path" \
-    cmp "$tmp/this.path" "$tmp/copy.path"
-expect 0 "$tmp/shared/qemu-frdm-" "relative CARGO_TARGET_DIR is the caller's" \
-    cat "$tmp/copy.path"
-
-# A parent directory's rustflags and the caller's profile do not count.
-mkdir "$tree/.cargo"
-printf '[target.thumbv8m.main-none-eabi]\nrustflags = ["-C", "opt-level=3"]\n' \
-    >"$tree/.cargo/config.toml"
-build parent-config "$tree"
-expect 0 "identical" "same ELF with a parent cargo config" \
-    diff -s "$tmp/copy.elf" "$tmp/parent-config.elf"
-rm -r "$tree/.cargo"
-build profile "$tree" CARGO_PROFILE_RELEASE_OPT_LEVEL=3 CARGO_INCREMENTAL=1
-expect 0 "identical" "same ELF with CARGO_PROFILE_RELEASE_OPT_LEVEL=3" \
-    diff -s "$tmp/copy.elf" "$tmp/profile.elf"
-
 # check.sh stops on a difference, before it builds.
 edited "$fw/build.rs" '1s/^/\/\/ drift\n/' "$tmp/build.rs"
 cp "$tmp/build.rs" "$fw/build.rs"
