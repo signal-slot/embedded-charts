@@ -21,6 +21,9 @@ awk_name=""
 # Keep the caller's git settings and repository out of the test.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+# With a locale that is not installed, every new bash warns on stderr, which
+# the cases read. A usable locale of the caller is kept.
+[ -z "$(bash -c : 2>&1)" ] || export LC_ALL=C
 
 verdict() { # NAME STATUS DETAIL
     if [ "$2" -eq 0 ]; then echo "ok   $awk_name $1"
