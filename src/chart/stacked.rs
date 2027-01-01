@@ -980,6 +980,10 @@ where
         // Find the maximum total value for scaling
         let max_total = data.max_total(data_point_count);
 
+        // A stroke wider than one pixel can reach past the plot area: cut it
+        // off at the viewport.
+        let target = &mut super::clip::clipped_to(target, viewport);
+
         let x_span = (data_point_count - 1).max(1) as f32;
         let width_f32 = draw_area.size.width as f32 - 1.0;
         let height_f32 = draw_area.size.height as f32 - 1.0;
