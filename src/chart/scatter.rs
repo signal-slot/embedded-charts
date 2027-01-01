@@ -533,17 +533,7 @@ where
             let min_y: f32 = data_bounds.min_y.into();
             let max_y: f32 = data_bounds.max_y.into();
 
-            let norm_value = if max_y > min_y {
-                let range = max_y - min_y;
-                if range.is_finite() {
-                    (data_y - min_y) / range
-                } else {
-                    // The range is wider than `f32` holds; halves of it fit.
-                    (data_y / 2.0 - min_y / 2.0) / (max_y / 2.0 - min_y / 2.0)
-                }
-            } else {
-                0.5
-            };
+            let norm_value = ratio_in_range(data_y, min_y, max_y);
             // Keep non-finite or out-of-range ratios out of the number backend
             // (fixed-point overflows on them).
             let norm_value = if norm_value.is_nan() {
@@ -635,11 +625,9 @@ where
                     let min_y: f32 = data_bounds.min_y.into();
                     let max_y: f32 = data_bounds.max_y.into();
 
-                    let norm_value = if max_y > min_y {
-                        (data_y - min_y) / (max_y - min_y)
-                    } else {
-                        0.5
-                    };
+                    // A NaN or out-of-range ratio still gives a palette index:
+                    // the cast saturates and `min` caps it.
+                    let norm_value = ratio_in_range(data_y, min_y, max_y);
 
                     ((norm_value * (color_mapping.colors.len() - 1) as f32) as usize)
                         .min(color_mapping.colors.len() - 1)
@@ -1597,6 +1585,21 @@ where
     P::Y: Into<f32> + Copy,
 {
     (point.x().into(), point.y().into())
+}
+
+/// Where `value` lies from `min` (0) to `max` (1), or 0.5 for an empty range.
+fn ratio_in_range(value: f32, min: f32, max: f32) -> f32 {
+    if max > min {
+        let range = max - min;
+        if range.is_finite() {
+            (value - min) / range
+        } else {
+            // The range is wider than `f32` holds; halves of it fit.
+            (value / 2.0 - min / 2.0) / (max / 2.0 - min / 2.0)
+        }
+    } else {
+        0.5
+    }
 }
 
 /// Whether both data coordinates are finite
