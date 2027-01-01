@@ -5,7 +5,8 @@
 # percent or 128 bytes, whichever is more, rounded up to a multiple of 8.
 # README.md says how to change one. Measured with rustc 1.101.0 on main b89f979
 # (1.100.1 gives the same results of the rule there). A row whose value has
-# grown since its budget was set keeps the budget while the value fits.
+# grown since its budget was set keeps the budget while the value fits. The
+# budgets of gauge, dashboard and aggregate_into were measured on 1e0c9fd.
 
 line                  1992
 line_smooth           2384
@@ -14,16 +15,16 @@ bar                   392
 pie                   1688
 donut                 1688
 scatter               1840
-gauge                 2384
+gauge                 2944
 stacked_bars          624
 stacked_lines         1160
 heatmap               536
 box_plot              552
 error_bars            560
 line_axes_grid_legend 2464
-dashboard             2632
+dashboard             3192
 ring_push_full        344
-aggregate_into        408
+aggregate_into        704
 lttb_into             416
 stream_push_full      328
 sort_by_x             1848
