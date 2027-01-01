@@ -11,6 +11,20 @@ The authoritative sources are `hardware/m5stack-core-basic/src/main.rs` and
 the flashed image. Another plan may
 change the scenarios; if `list` disagrees with this file, trust `list`.
 
+## Before the first command: set `TMPDIR`
+
+The commands here and in [`../CAMERA.md`](../CAMERA.md) put their scratch files
+(references, stills, straightened and difference pictures) in `$TMPDIR`. A
+normal shell does not set it. Run this once in **every shell** you use,
+including a second one for captures:
+
+```sh
+export TMPDIR="${TMPDIR:-$HOME/camcheck}"; mkdir -p "$TMPDIR"
+```
+
+A `TMPDIR` that is already set is kept; otherwise it is `~/camcheck`. Do not
+commit the files in it.
+
 ## 1. Attach the serial adapter over USB/IP
 
 The Core Basic's USB serial port sits behind a serial-over-tailnet host named
@@ -25,7 +39,7 @@ Find the tty it created (usually `/dev/ttyUSB0`, or `/dev/ttyACM0`):
 ```sh
 usbip port
 ls -l /dev/ttyUSB* /dev/ttyACM*
-dmesg | tail -n 20
+sudo dmesg | tail -n 20
 ```
 
 When you are done, detach (the port number comes from `usbip port`):
@@ -198,8 +212,8 @@ about what the panel shows.
 
 ```sh
 . ~/export-esp.sh   # needed to build the M5Stack firmware (the first command)
-hardware/camera-check/check.sh --keep "${TMPDIR:-/tmp}/keep" line bar pie
-hardware/camera-check/check.sh --screen frdm-mcxa153 --keep "${TMPDIR:-/tmp}/keep-frdm" line bar pie
+hardware/camera-check/check.sh --keep "$TMPDIR/keep" line bar pie
+hardware/camera-check/check.sh --screen frdm-mcxa153 --keep "$TMPDIR/keep-frdm" line bar pie
 ```
 
 For each scenario `<s>`, open `<s>-warped.png` (the straightened capture) next
@@ -220,7 +234,7 @@ in that still (Shield 6, step 2):
 ```sh
 (cd hardware/camera-check/calibrate &&
   cargo run --release --locked -- --boot-pattern \
-    --capture "${TMPDIR:-/tmp}/frdm-boot.jpg" --region x0,y0,x1,y1)
+    --capture "$TMPDIR/frdm-boot.jpg" --region x0,y0,x1,y1)
 ```
 
 - Look at the corner squares on the panel or in the still: red top left, green
@@ -245,8 +259,8 @@ remedy: they also reject the good real pictures of 2026-12-13 in
 ## Capture and compare
 
 These steps run on the node that has `ssh` access to `tailvision-02` and a Rust
-toolchain. Scratch files go to `${TMPDIR:-/tmp}`, which is `$TMPDIR` or, where
-that is not set, `/tmp` (any directory works; do not commit them). The camera
+toolchain. Scratch files go to `$TMPDIR` (see
+["Before the first command"](#before-the-first-command-set-tmpdir)). The camera
 method, resolution and calibration are recorded in
 [`../CAMERA.md`](../CAMERA.md); if the commands below disagree with it, trust
 `CAMERA.md`.
@@ -255,7 +269,7 @@ method, resolution and calibration are recorded in
 
 ```sh
 (cd hardware/camera-check/render &&
-  cargo run --release --locked -- --out "${TMPDIR:-/tmp}/refs")
+  cargo run --release --locked -- --out "$TMPDIR/refs")
 ```
 
 This writes `boot.png`, `line.png`, `bar.png`, `pie.png` and the `k_*` frames
@@ -275,7 +289,7 @@ At the time of writing:
 ```sh
 ssh root@tailvision-02 -- \
   'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
-  > "${TMPDIR:-/tmp}/still.jpg"
+  > "$TMPDIR/still.jpg"
 ```
 
 It takes about 5 s and returns a 2304x1296 JPEG. Do not capture while a
@@ -286,9 +300,9 @@ tailvision MCP capture is running (same camera).
 ```sh
 (cd hardware/camera-check/compare &&
   cargo run --release --locked -- \
-    --capture "${TMPDIR:-/tmp}/still.jpg" --reference "${TMPDIR:-/tmp}/refs/line.png" \
+    --capture "$TMPDIR/still.jpg" --reference "$TMPDIR/refs/line.png" \
     --calibration ../fixtures/tailvision-02.toml --ignore 0,0,320,16 \
-    --save-warped "${TMPDIR:-/tmp}/warped.png" --save-diff "${TMPDIR:-/tmp}/diff.png")
+    --save-warped "$TMPDIR/warped.png" --save-diff "$TMPDIR/diff.png")
 ```
 
 - `--calibration <file>` holds the panel's four corners in capture pixels
@@ -424,12 +438,12 @@ capture runs; the reference name equals the scenario name):
 ```sh
 ssh root@tailvision-02 -- \
   'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
-  > "${TMPDIR:-/tmp}/line.jpg"
+  > "$TMPDIR/line.jpg"
 (cd hardware/camera-check/compare &&
-  cargo run --release --locked -- --capture "${TMPDIR:-/tmp}/line.jpg" \
-    --reference "${TMPDIR:-/tmp}/refs/line.png" \
+  cargo run --release --locked -- --capture "$TMPDIR/line.jpg" \
+    --reference "$TMPDIR/refs/line.png" \
     --calibration ../fixtures/tailvision-02.toml \
-    --ignore 0,0,320,16 --save-diff "${TMPDIR:-/tmp}/line-diff.png")
+    --ignore 0,0,320,16 --save-diff "$TMPDIR/line-diff.png")
 ```
 
 The `CAMCHECK` line is the verdict. The command exits 0 on `verdict=PASS`, 1
@@ -563,7 +577,7 @@ inversion are not applied):
 
 ```sh
 (cd hardware/camera-check/render &&
-  cargo run --release --locked -- --screen frdm-mcxa153 --out "${TMPDIR:-/tmp}/refs-frdm")
+  cargo run --release --locked -- --screen frdm-mcxa153 --out "$TMPDIR/refs-frdm")
 ```
 
 This writes `boot.png`, `line.png`, `bar.png`, `pie.png` (no `k_*` frames for
@@ -576,7 +590,7 @@ and before the next `scn`:
 ```sh
 ssh root@tailvision-02 -- \
   'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
-  > "${TMPDIR:-/tmp}/frdm-line.jpg"
+  > "$TMPDIR/frdm-line.jpg"
 ```
 
 Compare it with the scenario's reference, taking the corners from the
@@ -585,10 +599,10 @@ Compare it with the scenario's reference, taking the corners from the
 ```sh
 (cd hardware/camera-check/compare &&
   cargo run --release --locked -- \
-    --capture "${TMPDIR:-/tmp}/frdm-line.jpg" --reference "${TMPDIR:-/tmp}/refs-frdm/line.png" \
+    --capture "$TMPDIR/frdm-line.jpg" --reference "$TMPDIR/refs-frdm/line.png" \
     --calibration ../fixtures/tailvision-02.toml --screen frdm-mcxa153 \
     --ignore 0,0,320,16 \
-    --save-warped "${TMPDIR:-/tmp}/frdm-warped.png" --save-diff "${TMPDIR:-/tmp}/frdm-diff.png")
+    --save-warped "$TMPDIR/frdm-warped.png" --save-diff "$TMPDIR/frdm-diff.png")
 ```
 
 The verdict line and its fields are as for the M5Stack above. Corners in
@@ -651,7 +665,7 @@ since the M5Stack calibration, so those need a refit (see
    ```sh
    ssh root@tailvision-02 -- \
      'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
-     > "${TMPDIR:-/tmp}/frdm-boot.jpg"
+     > "$TMPDIR/frdm-boot.jpg"
    ```
 
    Use fixed exposure: with automatic exposure the squares blow out to white.
@@ -670,8 +684,8 @@ since the M5Stack calibration, so those need a refit (see
    ```sh
    (cd hardware/camera-check/calibrate &&
      cargo run --release --locked -- --boot-pattern \
-       --capture "${TMPDIR:-/tmp}/frdm-boot.jpg" --region x0,y0,x1,y1 \
-       --save-warped "${TMPDIR:-/tmp}/frdm-boot-warped.png")
+       --capture "$TMPDIR/frdm-boot.jpg" --region x0,y0,x1,y1 \
+       --save-warped "$TMPDIR/frdm-boot-warped.png")
    ```
 
    It prints the four squares, `orientation rotation=... mirrored=...`,
@@ -689,9 +703,9 @@ since the M5Stack calibration, so those need a refit (see
    ```sh
    (cd hardware/camera-check/calibrate &&
      cargo run --release --locked -- --boot-pattern \
-       --capture "${TMPDIR:-/tmp}/frdm-boot.jpg" --region x0,y0,x1,y1 \
-       --reference "${TMPDIR:-/tmp}/refs-frdm/boot.png" \
-       --save-warped "${TMPDIR:-/tmp}/frdm-check-warped.png")
+       --capture "$TMPDIR/frdm-boot.jpg" --region x0,y0,x1,y1 \
+       --reference "$TMPDIR/refs-frdm/boot.png" \
+       --save-warped "$TMPDIR/frdm-check-warped.png")
    ```
 
    If it warns, or if one square's `pixels=` is more than twice another's,
@@ -727,7 +741,7 @@ since the M5Stack calibration, so those need a refit (see
    sleep 2
    ssh root@tailvision-02 -- \
      'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71 2>/dev/null' \
-     > "${TMPDIR:-/tmp}/frdm-bar.jpg"
+     > "$TMPDIR/frdm-bar.jpg"
    ```
 
    Run the compare of Shield 4 on this still (`frdm-bar.jpg` against
