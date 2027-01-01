@@ -407,11 +407,16 @@ impl OutlineTarget {
     }
 }
 
-impl OriginDimensions for OutlineTarget {
-    fn size(&self) -> Size {
-        Size::new(TARGET_SIZE, TARGET_SIZE)
+/// Large enough that the clip to the viewport keeps all of `OUTLINE_MARGIN`.
+impl Dimensions for OutlineTarget {
+    fn bounding_box(&self) -> Rectangle {
+        Rectangle::new(Point::new_equal(-(1 << 29)), Size::new_equal(1 << 30))
     }
 }
+
+/// Room around the plot for the widest stroke: the chart is clipped to its
+/// viewport, and these tests compare whole strokes.
+const OUTLINE_MARGIN: u32 = 30_000;
 
 impl DrawTarget for OutlineTarget {
     type Color = Rgb565;
@@ -443,20 +448,21 @@ fn corner_outline(size: Size, rising: bool, line_width: u32) -> OutlineTarget {
     chart_outline(size, first, last, line_width)
 }
 
-/// Outline of one layer with two values in a `size` viewport.
+/// Outline of one layer with two values in a `size` plot at the origin.
 fn chart_outline(size: Size, first: f32, last: f32, line_width: u32) -> OutlineTarget {
     let data = build(&[vec![Point2D::new(0.0, first), Point2D::new(1.0, last)]]);
     let mut chart = AnimatedStackedLineChart::<Rgb565>::new();
     chart.set_line_width(line_width);
     let mut target = OutlineTarget::new();
-    chart
-        .draw(
-            &data,
-            &clipping_config(),
-            Rectangle::new(Point::zero(), size),
-            &mut target,
-        )
-        .unwrap();
+    let config = ChartConfig {
+        margins: Margins::all(OUTLINE_MARGIN),
+        ..clipping_config()
+    };
+    let viewport = Rectangle::new(
+        Point::new_equal(-(OUTLINE_MARGIN as i32)),
+        size + Size::new_equal(2 * OUTLINE_MARGIN),
+    );
+    chart.draw(&data, &config, viewport, &mut target).unwrap();
     target
 }
 

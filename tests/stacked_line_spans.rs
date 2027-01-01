@@ -6,8 +6,8 @@
 //! the layer below) takes one horizontal span per row. Only where the top and
 //! bottom edges cross can a row have two separate parts, which stay two spans.
 //!
-//! The picture hashes were recorded with the drawing that filled each segment
-//! as two triangles. They hold for every math backend.
+//! The picture hashes cover the pixels inside the viewport. They hold for every
+//! math backend.
 
 #![cfg(feature = "stacked-lines")]
 
@@ -26,7 +26,8 @@ const COLORS: [Rgb565; 3] = [Rgb565::BLUE, Rgb565::RED, Rgb565::GREEN];
 /// One horizontal fill: row, first and last column.
 type Span = (i32, i32, i32);
 
-/// Keeps every pixel, also those outside the viewport, and every fill call.
+/// Keeps every pixel and every fill call; `draw` then drops the pixels outside
+/// the viewport.
 #[derive(Default)]
 struct Recorder {
     pixels: BTreeMap<(i32, i32), Rgb565>,
@@ -71,9 +72,10 @@ impl Recorder {
     }
 }
 
-impl OriginDimensions for Recorder {
-    fn size(&self) -> Size {
-        Size::new(320, 240)
+/// Holds every viewport used here: the chart is clipped to the display.
+impl Dimensions for Recorder {
+    fn bounding_box(&self) -> Rectangle {
+        Rectangle::new(Point::new(-200, -200), Size::new(600, 600))
     }
 }
 
@@ -139,6 +141,9 @@ fn draw(layers: &[Vec<f32>], viewport: Rectangle) -> Recorder {
         .draw(&data, &config, viewport, &mut target)
         .unwrap();
     target
+        .pixels
+        .retain(|&(x, y), _| viewport.contains(Point::new(x, y)));
+    target
 }
 
 /// `layers` layers of `points` values from 3 to 28, up and down without a
@@ -186,31 +191,31 @@ fn cases() -> Vec<Case> {
             "1 layer, 10 points",
             waves(1, 10),
             full,
-            (47557, 0xe10c_fe2c),
+            (47555, 0x8edd_03f9),
         ),
         case(
             "1 layer, 100 points",
             waves(1, 100),
             full,
-            (59588, 0xc2be_4ea3),
+            (59573, 0x68d9_2b16),
         ),
         case(
             "3 layers, 2 points",
             waves(3, 2),
             full,
-            (71520, 0xb53c_6035),
+            (71515, 0x2e85_34b0),
         ),
         case(
             "3 layers, 10 points",
             waves(3, 10),
             full,
-            (61209, 0xec0c_64b4),
+            (61207, 0xb526_b2fd),
         ),
         case(
             "3 layers, 100 points",
             waves(3, 100),
             full,
-            (54959, 0x3409_b8d8),
+            (54937, 0xe541_4c73),
         ),
         case(
             "steep segments",
@@ -219,7 +224,7 @@ fn cases() -> Vec<Case> {
                 &[50.0, 0.0, 50.0, 0.0, 2.0, 50.0],
             ]),
             viewport(0, 0, 31, 200),
-            (3320, 0xf023_cc41),
+            (3311, 0x95dc_6f4d),
         ),
         case(
             "layers of zero height",
@@ -243,7 +248,7 @@ fn cases() -> Vec<Case> {
             small,
             (6017, 0x6ded_e656),
         ),
-        case("crossing edges", crossing(), small, (7282, 0x7578_829a)),
+        case("crossing edges", crossing(), small, (7278, 0xd04f_6564)),
         case(
             "crossing edges, several segments",
             rows(&[
@@ -258,37 +263,37 @@ fn cases() -> Vec<Case> {
             "offset viewport",
             waves(3, 10),
             viewport(37, 21, 120, 90),
-            (8750, 0x7a10_bf19),
+            (8748, 0x112e_8d10),
         ),
         case(
             "negative coordinates",
             waves(3, 10),
             viewport(-75, -40, 120, 90),
-            (8750, 0xcda9_955c),
+            (8748, 0xf612_4593),
         ),
         case(
             "crossing edges at negative coordinates",
             crossing(),
             viewport(-130, -95, 101, 81),
-            (7282, 0x405a_1da8),
+            (7278, 0x9d11_81fa),
         ),
         case(
             "1 column",
             waves(3, 10),
             viewport(5, 5, 1, 60),
-            (173, 0x40c9_1be5),
+            (60, 0x54db_4ba5),
         ),
         case(
             "3 columns",
             waves(3, 10),
             viewport(5, 5, 3, 60),
-            (235, 0x96c2_2813),
+            (179, 0xc345_6e8d),
         ),
         case(
             "1 row",
             waves(3, 10),
             viewport(5, 5, 60, 1),
-            (120, 0xa420_4815),
+            (60, 0xcdf8_ddb1),
         ),
     ]
 }

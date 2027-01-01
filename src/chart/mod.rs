@@ -232,6 +232,8 @@ mod bar;
 #[cfg(any(
     feature = "bar",
     feature = "scatter",
+    feature = "stacked-bars",
+    feature = "stacked-lines",
     all(feature = "line", feature = "anti-aliasing")
 ))]
 mod clip;
