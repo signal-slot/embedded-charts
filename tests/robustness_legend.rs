@@ -535,3 +535,170 @@ fn regression_legend_layout_and_size_overflow() {
         let _ = cu.calculate_size();
     }
 }
+
+/// Areas of ordinary size that reach past `i32::MAX`.
+const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+];
+
+/// One entry type of every symbol kind: each line pattern, each marker shape
+/// (filled and hollow), bar and pie with and without a border, and each custom
+/// symbol shape.
+fn every_symbol_kind() -> Vec<LegendEntryType<Rgb565>> {
+    use embedded_charts::legend::types::{MarkerShape, MarkerStyle};
+    use embedded_charts::style::LinePattern;
+    let line = |pattern, marker| LegendEntryType::Line {
+        color: Rgb565::RED,
+        width: 1,
+        pattern,
+        marker,
+    };
+    let mut kinds = Vec::new();
+    for pattern in [
+        LinePattern::Solid,
+        LinePattern::Dashed,
+        LinePattern::Dotted,
+        LinePattern::DashDot,
+        LinePattern::Custom,
+    ] {
+        kinds.push(line(pattern, None));
+    }
+    for shape in [
+        MarkerShape::Circle,
+        MarkerShape::Square,
+        MarkerShape::Triangle,
+        MarkerShape::Diamond,
+        MarkerShape::Cross,
+        MarkerShape::Plus,
+    ] {
+        for filled in [true, false] {
+            let marker = MarkerStyle::new(shape, Rgb565::WHITE, 9, filled);
+            kinds.push(line(LinePattern::Solid, Some(marker)));
+        }
+    }
+    for border_color in [None, Some(Rgb565::WHITE)] {
+        kinds.push(LegendEntryType::Bar {
+            color: Rgb565::GREEN,
+            border_color,
+            border_width: 2,
+        });
+        kinds.push(LegendEntryType::Pie {
+            color: Rgb565::BLUE,
+            border_color,
+            border_width: 2,
+        });
+    }
+    for shape in [
+        SymbolShape::Circle,
+        SymbolShape::Square,
+        SymbolShape::Triangle,
+        SymbolShape::Diamond,
+        SymbolShape::Star,
+        SymbolShape::Cross,
+    ] {
+        kinds.push(LegendEntryType::Custom {
+            color: Rgb565::WHITE,
+            shape,
+            size: 9,
+        });
+    }
+    kinds
+}
+
+/// Empty, short, two-line and longest labels.
+const LABELS: [&str; 4] = [
+    "",
+    "label",
+    "two\nlines",
+    "0123456789012345678901234567890123456789012345678901234567890123",
+];
+
+/// The default style, and every combination of background and border.
+fn background_styles() -> Vec<LegendStyle<Rgb565>> {
+    let mut styles = vec![LegendStyle::default()];
+    for color in [None, Some(Rgb565::YELLOW)] {
+        for border_color in [None, Some(Rgb565::WHITE)] {
+            let mut style = LegendStyle::<Rgb565>::default();
+            style.background.color = color;
+            style.background.border_color = border_color;
+            style.background.border_width = 2;
+            styles.push(style);
+        }
+    }
+    styles
+}
+
+#[test]
+fn standard_renderer_in_areas_past_the_limit() {
+    let renderer = StandardLegendRenderer::<Rgb565>::new();
+    for style in background_styles() {
+        for orientation in [LegendOrientation::Vertical, LegendOrientation::Horizontal] {
+            for kinds in every_symbol_kind().chunks(4) {
+                let mut legend = StandardLegend::<Rgb565>::new(LegendPosition::Right);
+                legend.set_style(style.clone());
+                legend.set_orientation(orientation);
+                for (kind, label) in kinds.iter().zip(LABELS) {
+                    let entry = StandardLegendEntry::new(label, kind.clone()).unwrap();
+                    legend.add_entry(entry).unwrap();
+                }
+                assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                    renderer.render(&legend, viewport, target).unwrap();
+                    // The entries one by one, also those `render` leaves out.
+                    let _ = renderer.calculate_layout(&legend, viewport).unwrap();
+                    for entry in legend.entries() {
+                        renderer.render_entry(entry, viewport, target).unwrap();
+                    }
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn default_renderer_in_areas_past_the_limit() {
+    let renderer = DefaultLegendRenderer::<Rgb565>::new();
+    for style in background_styles() {
+        for orientation in [LegendOrientation::Vertical, LegendOrientation::Horizontal] {
+            for kinds in every_symbol_kind().chunks(4) {
+                let mut legend = DefaultLegend::<Rgb565>::new(LegendPosition::Right);
+                legend.set_style(style.clone());
+                legend.set_orientation(orientation);
+                for (kind, label) in kinds.iter().zip(LABELS) {
+                    // Its labels hold 32 bytes.
+                    let label = &label[..label.len().min(32)];
+                    legend.add_entry(label, kind.clone()).unwrap();
+                }
+                assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                    renderer.render(&legend, viewport, target).unwrap();
+                    let _ = renderer.calculate_layout(&legend, viewport).unwrap();
+                });
+            }
+        }
+    }
+}
+
+/// `CompactLegend` and `CustomLegend` have no renderer; their entries draw only
+/// their symbols.
+#[test]
+fn compact_and_custom_symbols_in_areas_past_the_limit() {
+    use embedded_charts::legend::LegendEntry as _;
+    let style = embedded_charts::legend::SymbolStyle::<Rgb565>::default();
+    for kind in every_symbol_kind() {
+        let compact = CompactLegendEntry::new("x", kind.clone()).unwrap();
+        let custom = CustomLegendEntry::new("x", kind.clone()).unwrap();
+        let standard = StandardLegendEntry::new("x", kind).unwrap();
+        assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+            // The whole area, and a symbol-sized box in its first corner.
+            for bounds in [
+                viewport,
+                Rectangle::new(viewport.top_left, Size::new(20, 16)),
+            ] {
+                compact.render_symbol(bounds, &style, target).unwrap();
+                custom.render_symbol(bounds, &style, target).unwrap();
+                standard.render_symbol(bounds, &style, target).unwrap();
+            }
+        });
+    }
+}
