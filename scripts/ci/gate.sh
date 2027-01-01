@@ -280,6 +280,16 @@ newest_versions() {
     bash scripts/newest_versions.sh
 }
 
+# --- Release checks -----------------------------------------------------------
+# release.yml runs the first three after a tag is pushed; they run here too, so
+# that a change that breaks one is found before. package_check is in lib.sh.
+
+# release.yml version-check
+release_notes_test() { bash scripts/test_release_notes.sh; }
+changelog_entries_test() { bash scripts/test_changelog_entries.sh; }
+# no workflow ran it
+doc_links_test() { bash scripts/test_doc_links_check.sh; }
+
 # --- The run ----------------------------------------------------------------
 
 check "setup: toolchains and packages" setup
@@ -291,6 +301,30 @@ if changed docs/CHANGELOG.md docs/changelog.d/ scripts/changelog_fragments.sh sc
     check "changelog fragments (changelog-fragments.yml)" changelog_fragments
 else
     skip "changelog fragments (changelog-fragments.yml)" "no change to its paths"
+fi
+if changed scripts/release_notes.sh scripts/test_release_notes.sh docs/CHANGELOG.md; then
+    check "release notes script test (release.yml version-check)" release_notes_test
+else
+    skip "release notes script test (release.yml version-check)" "no change to its paths"
+fi
+if changed scripts/changelog_entries.sh scripts/test_changelog_entries.sh; then
+    check "changelog entries script test (release.yml version-check)" changelog_entries_test
+else
+    skip "changelog entries script test (release.yml version-check)" "no change to its paths"
+fi
+if changed scripts/doc_links_check.sh scripts/test_doc_links_check.sh; then
+    check "doc links script test" doc_links_test
+else
+    skip "doc links script test" "no change to its paths"
+fi
+# Before clippy: it refuses a tree with uncommitted changes, which a later check
+# may leave, and it notices a stale Cargo.lock only before cargo rewrites it.
+# The changelog and the migration guide: it fails when one leaves the package.
+if changed Cargo.toml Cargo.lock README.md LICENSE-MIT LICENSE-APACHE docs/CHANGELOG.md docs/MIGRATION.md \
+    scripts/package_check.sh; then
+    check "package as a crates.io user gets it (release.yml version-check)" package_check
+else
+    skip "package as a crates.io user gets it (release.yml version-check)" "no change to its paths"
 fi
 check "clippy (ci.yml clippy)" clippy
 check "tests, stable (ci.yml test)" test_stable

@@ -51,6 +51,14 @@ in the gate: on the first runs on a VM they took 46 and 19 of the gate's 145
 minutes, and the machines are what every pull request waits for. The gate
 still builds on 1.88.0 (the MSRV sweep) and checks the feature pairs.
 
+The release checks that `release.yml` runs only after a tag is pushed run in
+the gate too, path-limited: the tests of the release notes script (also on a
+change to `docs/CHANGELOG.md`) and of the changelog entries script, and the
+package check (on a change to the manifest, the lock file, the README, a licence,
+the changelog, the migration guide or its script; not for `src/`). The test of
+the doc links script runs the same way. The package check refuses uncommitted
+changes, also in a local run.
+
 ## What the nightly runs
 
 Daily: the feature sweep, the tests on 1.88.0, the 17 feature combinations,
@@ -63,7 +71,8 @@ coverage (`lcov.info`, no upload).
 
 Weekly: the backend combinations, the no-std QEMU checks, the minimal and newest
 dependency versions, the beta compiler, and the benchmarks (full, memory,
-test timing, memory use, compile time).
+test timing, memory use, compile time). Also weekly: the release checks above
+(release notes, changelog entries, doc links and package check).
 
 ### Disk use
 

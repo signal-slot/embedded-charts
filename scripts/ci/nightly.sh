@@ -344,9 +344,24 @@ test_msrv() {
     cargo +1.88.0 test --all-features --verbose
 }
 
+# The release checks (release.yml version-check and the doc links script test).
+# package_check is in lib.sh.
+release_notes_test() { bash scripts/test_release_notes.sh; }
+changelog_entries_test() { bash scripts/test_changelog_entries.sh; }
+doc_links_test() { bash scripts/test_doc_links_check.sh; }
+
 # --- The run ----------------------------------------------------------------
 
 check "setup: toolchains and packages" setup
+
+# Weekly, and first: the package check refuses a tree with uncommitted changes
+# and notices a stale Cargo.lock only before cargo rewrites it.
+if [ "$weekly" = 1 ]; then
+    check "release notes script test (release.yml version-check)" release_notes_test
+    check "changelog entries script test (release.yml version-check)" changelog_entries_test
+    check "doc links script test" doc_links_test
+    check "package as a crates.io user gets it (release.yml version-check)" package_check
+fi
 
 for f in "${FEATURE_COMBINATIONS[@]}"; do
     check "feature combination $f (ci.yml feature-combinations)" feature_combination "$f"

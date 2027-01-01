@@ -183,3 +183,14 @@ need_esp() {
     esp_path
     command -v espflash >/dev/null 2>&1 || cargo install --locked espflash --version 4.7.0
 }
+
+# release.yml version-check. The script refuses a TMPDIR inside the repository,
+# which is where it is outside a runner.
+package_check() {
+    need_targets stable thumbv6m-none-eabi
+    case "$TMPDIR/" in
+    "$CI_ROOT"/*) export TMPDIR="${XDG_CACHE_HOME:-$HOME/.cache}/embedded-charts-ci" ;;
+    esac
+    mkdir -p "$TMPDIR"
+    bash scripts/package_check.sh
+}
