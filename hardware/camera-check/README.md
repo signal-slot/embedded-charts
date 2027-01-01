@@ -128,6 +128,10 @@ redraw only the strip, so earlier charts stay under it too. `check.sh` (see
 "Shield 5"; it works for this board as well) calls `run.sh` once per scenario,
 which starts the firmware again; its `--no-show` leaves the screen as it is.
 
+Calibrating the corners is the exception: it needs all three charts on the
+panel together, so there you do not reset between the runs (see
+[`../CAMERA.md`](../CAMERA.md#calibration)).
+
 One scenario produces:
 
 ```
@@ -657,8 +661,11 @@ since the M5Stack calibration, so those need a refit (see
    it, with a margin; set it from what you see. Do not take it from
    `rough_corners` alone: they are from the 2026-12-14 still, and
    [`../CAMERA.md`](../CAMERA.md#calibration) searched for the shield on
-   2026-12-22 at those corners shifted by about (+50, +175) px. Then find the
-   corners and the orientation from the four coloured squares:
+   2026-12-22 at those corners shifted by about (+50, +175) px. Always give
+   `--region` when the M5Stack or another lit screen is in view. Keep coloured
+   objects, LEDs and cables away from the panel's corners, and dim the room
+   rather than the panel. Then find the corners and the orientation from the
+   four coloured squares, **without `--reference`**, and use these corners:
 
    ```sh
    (cd hardware/camera-check/calibrate &&
@@ -670,14 +677,36 @@ since the M5Stack calibration, so those need a refit (see
    It prints the four squares, `orientation rotation=... mirrored=...`,
    which corner is the panel's (0,0) and the `corners = [...]` line. A
    mirrored result means the panel's MADCTL is wrong
-   (SHIELD.md has the fix table), not that the calibration is wrong. Do not
-   add `--reference` to refine these corners. In a study with synthetic
-   pictures, refining against `boot.png` with `--ignore 0,0,320,16` made them
-   worse in 139 of 161 runs.
+   (SHIELD.md has the fix table), not that the calibration is wrong. In a
+   study with synthetic pictures drawn into a real still, searching the whole
+   still refused 56 of 240 cases and got 1 wrong.
 
-3. Check the corners by eye. A refit against a chart frame is not a check: the
-   shield's `bar` frame gave corners 2 to 4 px wrong from two opposite starts
-   (study of 2026-12-24, the frame drawn into a real still).
+3. Then run the same command once more with `--reference boot.png`, **only as
+   a check**. Never copy the corners from this second run: in a study with
+   synthetic pictures, refining against `boot.png` with `--ignore 0,0,320,16`
+   made them worse in 139 of 161 runs, and even without `--ignore` it can.
+
+   ```sh
+   (cd hardware/camera-check/calibrate &&
+     cargo run --release --locked -- --boot-pattern \
+       --capture "${TMPDIR:-/tmp}/frdm-boot.jpg" --region x0,y0,x1,y1 \
+       --reference "${TMPDIR:-/tmp}/refs-frdm/boot.png" \
+       --save-warped "${TMPDIR:-/tmp}/frdm-check-warped.png")
+   ```
+
+   If it warns, or if one square's `pixels=` is more than twice another's,
+   look at `frdm-boot-warped.png` (from step 2) and take the still again if
+   the corners do not fit. In synthetic pictures this second run warned in all
+   18 cases with wrong corners (the first run alone in 7; search region about
+   110 px around the panel), but also on 5 of 960 good cases with no effect,
+   JPEG, lens or stripes, 59 of 240 drawn into a real still and 87 of 240 near
+   a corner of the frame. The square sizes differed that much in all 18, and
+   in 26 of the 960.
+
+   Check the corners by eye in any case. A refit against a chart frame is not
+   a check: the shield's `bar` frame gave corners 2 to 4 px wrong from two
+   opposite starts (study of 2026-12-24, synthetic frame drawn into a real
+   still).
 
    - In the still, each of the four printed `square ... centre=(x, y)` points
      must lie on the real square of that colour.
@@ -688,7 +717,7 @@ since the M5Stack calibration, so those need a refit (see
    If either fails, do not use the corners: take a new still and check
    `--region`.
 
-4. Paste the `corners = [...]` line under `[frdm-mcxa153]` in
+4. Paste the `corners = [...]` line of step 2 under `[frdm-mcxa153]` in
    `fixtures/tailvision-02.toml`, with a comment giving the date and the still.
    Keep `rough_corners`. Then look at a second scenario. From the repository
    root, show it and capture it:

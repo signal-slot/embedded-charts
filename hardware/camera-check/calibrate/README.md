@@ -5,8 +5,9 @@ Refines a screen's four corners in a tailvision-02 still. With
 from the coloured squares of its boot pattern (see "Boot pattern" below). `camera-compare`
 needs these corners (`--corners` or a calibration file such as
 `../fixtures/tailvision-02.toml`). On this rig the panel's black edge can't
-be told apart from the bezel, so the corners come from the content. Put a
-known frame on the panel and take a still. Start from rough corners and
+be told apart from the bezel, so the corners come from the content: the
+shield's boot pattern, or line, bar and pie together on the M5Stack (see
+"Procedure" below). Start from rough corners and
 straighten the still to the reference's size with a homography. The tool then
 moves each corner, and then the whole quad, by ±step in x and y, and keeps
 the move that most raises the correlation between the straightened luma and
@@ -90,9 +91,10 @@ the corners are right: still look at the warped picture.
 
 | mode | warns when | what to do |
 |------|------------|------------|
-| `--corners` | a second search ends more than 1 capture px from the first at any corner | do not trust either result without looking at `warped.png`; use a reference with content up to all edges, or better rough corners |
+| `--corners` | a second search ends more than 1 capture px from the first at any corner | do not trust either result without looking at `warped.png`; use a reference with content up to all edges (`../combined-ref`), or better rough corners |
 | `--boot-pattern` with `--reference` | refinement moves a corner more than 2 capture px | take the corners on the `boot corners=` line, which are then normally the better ones |
 | `--boot-pattern` | the found panel's width / height is outside 1.0 to 1.8, or two opposite sides differ by more than a factor of 1.45 | look at the warped picture; a good still taken at a tilt of 45 degrees or more warns too |
+| `--boot-pattern`, with or without `--reference` | one square has more than twice the pixels of another: `the <colour> square has <n> pixels, more than twice the <m> of the <colour> square: a coloured object may touch a corner; ...` | look at the warped picture and take the still again if the corners do not fit; a tilted view triggers it too |
 | with `--reference` | the final correlation is below 0.6 | treat the corners as wrong |
 
 **The second search** starts on the other side of each fitted corner: the
@@ -192,22 +194,12 @@ y 0..1296)`. If all four colours are found but no combination fits the
 pattern, the error lists the strongest blob of each colour and suggests
 `--region`.
 
-Run it on a still of the shield showing the boot pattern (right after
-reset, before an RTT command selects a scenario):
-
-    cargo run --release --locked -- --boot-pattern \
-        --capture still.jpg --region x0,y0,x1,y1 \
-        --save-warped warped.png
-
-Find the lit shield in this still and set the region around it, with a
-margin. Do not take the region from the `rough_corners` in
-`tailvision-02.toml` alone: they are only an eyeballed estimate (about
-±20 px) from a dark still of 2026-12-14, and the camera or board may have
-moved since.
-Without a region the whole still is searched, which works unless other
-saturated objects of square size are in view. Check that the four printed
-square centres lie on the real squares of those colours in the still, and
-that `warped.png` reaches all four edges of the panel.
+The steps for a real shield, including what to keep out of the picture and a
+second run with `--reference` as a check, are in
+[`../README.md`](../README.md#shield-6-first-time-calibration-a-person-once-after-flashing)
+(Shield 6). Always give `--region` when the M5Stack or another lit screen is
+in view: without it the whole still is searched, and other saturated objects
+can disturb the search.
 
 The pattern's geometry (12-px squares, a 320x240 panel) is in `src/boot.rs`
 (`SQUARE_SIDE`, `PANEL_WIDTH`, `PANEL_HEIGHT`, `Colour::panel_centre`). It
@@ -216,62 +208,16 @@ must match `frdm-shield`'s `SIDE`, `WIDTH` and `HEIGHT` and the colours in
 
 ## Procedure: calibrate a screen
 
-1. **Show known content.** (For the FRDM shield, use the boot pattern as in
-   "Boot pattern" above; the steps below are for a chart frame, as the
-   M5Stack needs.) Flash the board and select a scenario whose frame you can
-   render exactly (on the M5Stack, reset the board before the run, so no
-   earlier chart stays on the panel). Use `line` or `pie`, not `bar`: the
-   bars leave part of the panel empty, so nothing holds some corners (the
-   M5Stack `bar` fit was 8 px wrong at a correlation of about 0.97 in the
-   study of 2026-12-24, synthetic picture without added damage). `line` and
-   `pie` leave large areas empty too and
-   can be several px wrong, hence the checks below. A blank or one-colour
-   panel cannot be calibrated this way. Render the matching 320x240
-   reference with `../render`.
-2. **Take a still.** Use the fixed-exposure `cvi-still` command from
-   `../../CAMERA.md` "Access". Work at full resolution (2304x1296),
-   because the calibration file holds full-resolution corners.
-3. **Rough corners.** Read the panel's four corners off this still, within a
-   few pixels. Do not start from the committed values in
-   `tailvision-02.toml`: the M5Stack's `corners` are stale, and the shield's
-   `rough_corners` are only an eyeballed estimate (about ±20 px) from a dark
-   still of 2026-12-14, with the camera order of the corners, not the panel
-   order. If the panel edge is invisible, estimate the corners from content
-   at known panel positions. Remember the panel order: TL is panel pixel
-   (0,0).
-4. **Refine, twice.** Run the command once from rough corners with every
-   corner about 4 px outward and once with every corner about 4 px inward,
-   each run with its own `--save-warped` file. For the M5Stack keep
-   `--ignore 0,0,320,16`: the text in the top strip differs from the
-   reference.
+Each screen's steps are written in one place:
 
-       cargo run --release --locked -- \
-           --capture still.jpg --reference ref.png \
-           --corners x0,y0,x1,y1,x2,y2,x3,y3 \
-           --ignore 0,0,320,16 \
-           --save-warped warped.png
+* **FRDM shield:** boot pattern, without `--reference`:
+  [`../README.md`, Shield 6](../README.md#shield-6-first-time-calibration-a-person-once-after-flashing).
+* **M5Stack:** `--corners` against line, bar and pie together, never one
+  chart: [`../../CAMERA.md`, "Calibration"](../../CAMERA.md#calibration). The
+  reference comes from [`../combined-ref`](../combined-ref/README.md).
 
-   Accept the result only if neither run prints a warning about its corners
-   (see "Warnings") and the two `corners = [...]` lines agree within 1 px at
-   every corner. The tool's own second search does not replace the second run,
-   which starts somewhere else. Then look at
-   `warped.png` next to `ref.png`: content must reach the same place at all
-   four edges. A higher end correlation than the start does not show that it
-   does. If the result is not accepted or an edge is off, read better rough
-   corners and run again, or adjust them by hand as in `../../CAMERA.md`
-   "Calibration".
-5. **Check a second scenario.** Show a different frame, take another still,
-   straighten it with the fitted corners (`camera-compare --corners <refined>
-   --ignore 0,0,320,16 --save-warped warped2.png`, with `--capture` and
-   `--reference`) and look at all four edges of `warped2.png`. Do not take
-   the verdict as proof either way: a PASS can come with wrong corners, and in
-   single synthetic examples the `line` frame FAILed with exact corners
-   (layout 0.61 to 0.69).
-6. **Write the corners with the date.** Paste the `corners = [...]` line
-   under the screen's section of `../fixtures/tailvision-02.toml`. Add a
-   comment giving the date and time (UTC), the still, the reference and the
-   start and end correlation.
-   Update the corner table in `../../CAMERA.md` "Calibration".
+A blank or one-colour panel cannot be calibrated. No warning and a high
+correlation do not prove the corners.
 
 ## Tests
 

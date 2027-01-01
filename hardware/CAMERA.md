@@ -196,99 +196,100 @@ that reference (0.61 at the rough corners, 0.85 at the end). Two more stills
 peak just inside the right edge, the bars' bottoms and the pie's bottom just
 inside the bottom edge, as in the reference.
 
-**Redo it when the camera or the board moves** (or after a refocus).
+**Redo it when the camera or the board moves** (or after a refocus). The
+steps below are the M5Stack's; the shield's are in
+[camera-check/README.md](camera-check/README.md#shield-6-first-time-calibration-a-person-once-after-flashing).
 
-The figures in this section and the next one come from a study with synthetic
-pictures (some of them drawn into real stills), not from a run on a lit board.
-Errors are in capture pixels, the largest of the four corners.
+The figures here come from studies with **synthetic pictures** (some drawn
+into real stills), not from a lit board. "Wrong" means a largest corner error
+above 4 panel pixels.
 
-**A chart frame does not fix the corners well.** The bar chart's bars fill
-only part of the panel, so nothing holds the other corners: on the M5Stack
-`bar` frame the fit was 8 px wrong at a correlation of about 0.97 (study of
-2026-12-24, synthetic picture without added damage). The line and pie charts
-of both screens were 2 to 6 px wrong in the same study.
-A high correlation does not prove that the corners are right. One below about
-0.6 means that something is wrong. The M5Stack Core Basic shows no pattern
-with four corner squares, so a chart frame has to be used there, with the
-checks below.
+**Fit against line, bar and pie together, never one chart.** One chart leaves
+most of the panel empty, so nothing holds some corners: with synthetic
+pictures 212 of 240 ordinary one-chart fits were wrong, and in all 8 of those
+without a warning the corners were wrong too. Two fits that agree prove
+nothing there. The M5Stack shows no pattern with corner squares, but a chart
+run clears only its own area, so the three charts can stay on the panel
+together (see [camera-check/combined-ref](camera-check/combined-ref/README.md)).
 
-1. Focus first. Take a fixed-exposure still as in "Access" (it saves
+1. Focus first. Keep the panel near the middle of the frame and at least about
+   160 camera pixels wide (it was about 154 wide on 2026-12-13, about at that
+   limit). With synthetic pictures, fits near the frame's edge or of a smaller
+   panel were wrong more often.
+2. Reset the board, then send `std` (or run `line`, `bar` and `pie` one after
+   the other, without another reset). Opening the serial port may itself reset
+   the board, so keep one session open (see
+   [camera-check/README.md](camera-check/README.md)).
+3. Take a fixed-exposure still as in "Access" (it saves
    `${TMPDIR:-/tmp}/still.jpg`), with the whole panel and a margin around it
-   in the picture, and no reflection on a panel corner. Check that the still
-   is sharp.
-2. Show a known chart frame on the panel: `scn line` or `scn pie`, not `bar`,
-   then `run 1` after a reset, so no earlier chart is left on the panel (see
-   [camera-check/README.md](camera-check/README.md)). Render its reference,
-   from the repository root:
+   in the picture, and no reflection on a panel corner. Check that it is sharp.
+4. Make the reference, from the repository root:
 
    ```sh
-   (cd hardware/camera-check/render &&
-     cargo run --release --locked -- --out "${TMPDIR:-/tmp}/refs")
+   refs="${TMPDIR:-/tmp}/refs"
+   (cd hardware/camera-check/render && cargo run --release --locked -- --out "$refs")
+   (cd hardware/camera-check/combined-ref && cargo run --release --locked -- --in "$refs" --out "$refs/combined.png")
    ```
-3. Read rough corners off this still. Do this again whenever the board or the
-   camera has moved; do not start from the old corners then. Give them in
-   panel order (top-left is the panel's pixel (0,0)).
-4. Fit twice with `camera-calibrate` (the program built in
-   `hardware/camera-check/calibrate`; `cargo run` below builds and starts it),
-   from rough corners offset in opposite directions: every corner about 4 px
-   outward for one run and about 4 px inward for the other. Give each run its
-   own `--save-warped` file (the command is for `line`, from the repository
-   root; use `pie.png` for `pie`, and `warped-b.png` in the second run):
+
+   The label strip takes the last chart's. If you ran the charts in another
+   order than line, bar, pie, give it to `combined-ref` as `--order`; the
+   commands here ignore the strip anyway.
+5. Read rough corners off this still, within a few pixels, in panel order
+   (top-left is the panel's pixel (0,0)). Do this again whenever the board or
+   the camera has moved; do not start from the old corners then.
+6. Fit with `camera-calibrate`, from the repository root:
 
    ```sh
    (cd hardware/camera-check/calibrate &&
      cargo run --release --locked -- --capture "${TMPDIR:-/tmp}/still.jpg" \
-       --reference "${TMPDIR:-/tmp}/refs/line.png" \
+       --reference "${TMPDIR:-/tmp}/refs/combined.png" \
        --corners x0,y0,x1,y1,x2,y2,x3,y3 --ignore 0,0,320,16 \
-       --save-warped "${TMPDIR:-/tmp}/warped-a.png")
+       --save-warped "${TMPDIR:-/tmp}/warped.png")
    ```
 
-   Accept the result only if neither run prints a warning about its corners
-   and the two `corners = [...]` lines agree within 1 px at every corner.
-   Otherwise go to step 5. Expect to need it: in a synthetic rehearsal neither
-   recommended frame met the 1 px rule (the two runs differed by 10.2 px for
-   `line` and 5.0 px for `pie`).
-
-   Each run also makes a second search of its own, from the other side of its
-   result, and warns when the two differ by more than 1 px. That does not
-   replace the second run, which starts somewhere else. Neither check proves
-   the corners: one synthetic `pie` fit was 3.0 px wrong with no warning.
-   Warnings are lines on standard error that start with
-   `camera-calibrate: warning:` (see
-   [camera-check/calibrate/README.md](camera-check/calibrate/README.md)); they
-   do not change the exit status. `camera-compare` warns when detection leaves
-   it with coarse corners, which must not be saved.
-5. If the fit is not accepted, combine it with the by-hand method, which looks
-   at all four edges of the straightened picture. Run `camera-compare`, from
-   the repository root, with a fitted result as `--corners`:
+7. Read standard error, then look at **all four edges** of `warped.png` next to
+   `combined.png`, with or without a warning: content cut off at an edge means
+   that edge must move outward, a margin wider than the reference's means
+   inward. In synthetic pictures a warning (a line starting with
+   `camera-calibrate: warning:`, see
+   [camera-check/calibrate/README.md](camera-check/calibrate/README.md#warnings))
+   appeared on about half of the good fits, so it does not by itself mean that
+   the corners are wrong. No warning is not proof either: 14 of 538 results
+   without a warning were wrong, by up to about 7 panel pixels (synthetic
+   pictures, panel not in a corner of the frame). Warnings do not change the
+   exit status.
+8. If an edge is off, read better rough corners and fit again, or adjust by
+   hand with `camera-compare`, from the repository root, with the fitted result
+   as `--corners`:
 
    ```sh
    cargo build --release --locked --manifest-path hardware/camera-check/compare/Cargo.toml
    hardware/camera-check/compare/target/release/camera-compare \
      --capture "${TMPDIR:-/tmp}/still.jpg" \
-     --reference "${TMPDIR:-/tmp}/refs/line.png" \
+     --reference "${TMPDIR:-/tmp}/refs/combined.png" \
      --corners x0,y0,x1,y1,x2,y2,x3,y3 --ignore 0,0,320,16 \
      --save-warped "${TMPDIR:-/tmp}/warped.png" \
      --save-diff "${TMPDIR:-/tmp}/diff.png"
    ```
 
    (With `CARGO_TARGET_DIR` set, the program is in its `release/` directory
-   instead.) Look at `warped.png`
-   next to the reference on the left, right, top and bottom: content cut off
-   at an edge means that edge must move outward, a margin wider than the
-   reference's means inward. In `diff.png` red cells are missing (move toward
-   them) and blue ones extra. Move the corners a pixel or two at a time until
-   all four edges line up. At 0.49 camera px per panel px, 1 camera px is
-   about 2 panel px.
-6. Check against a second scenario by looking at all four edges of its
-   straightened picture, then write the corners to `tailvision-02.toml` with
-   the date. **A PASS of `camera-compare` does not confirm a calibration:**
-   with corners more than 3 px wrong it still passed in 81 % of the cases.
-7. If the camera moved so much that the panel is hard to find, `capture_debug`
-   of the tailvision MCP server with `region=[860,170,1100,410]` shows where
-   the M5Stack's face was at the 2026-12-13 position (lens-corrected
-   coordinates, so only roughly the same as `cvi-still`'s). Widen or move the
-   region if the face is not in it.
+   instead.) In `diff.png` red cells are missing (move toward them) and blue
+   ones extra. Move the corners a pixel or two at a time until all four edges
+   of `warped.png` line up. At 0.49 camera px per panel px, 1 camera px is
+   about 2 panel px. `camera-compare` also warns when detection leaves it with
+   coarse corners, which must not be saved.
+9. Write the corners to `camera-check/fixtures/tailvision-02.toml` under the
+   screen's section, with the date and time (UTC), the still, the reference and
+   the start and end correlation, and update the corner table above. Do not
+   promise accuracy better than a few panel pixels. **A PASS of
+   `camera-compare` does not confirm a calibration:** in synthetic pictures,
+   with corners more than 3 px wrong it still passed in 81 % of the cases. A
+   high correlation does not prove the corners either.
+10. If the camera moved so much that the panel is hard to find, `capture_debug`
+    of the tailvision MCP server with `region=[860,170,1100,410]` shows where
+    the M5Stack's face was at the 2026-12-13 position (lens-corrected
+    coordinates, so only roughly the same as `cvi-still`'s). Widen or move the
+    region if the face is not in it.
 
 ### Calibration of the FRDM shield (not done yet)
 
@@ -305,41 +306,18 @@ and about 1.5 % of the camera picture, under the 2 % minimum).
 
 **The exact calibration waits for a person to flash the board.** The shield
 image shows a boot pattern (white border, corner squares TL red, TR green,
-BR blue, BL yellow); a person captures it and runs the tools, as in
-[camera-check/README.md](camera-check/README.md) "FRDM-MCXA153 with the
-Waveshare 2.8" ST7789 shield" (steps Shield 1 to 6):
-
-- [`camera-check/calibrate`](camera-check/calibrate/README.md) finds the
-  corners and the orientation from the squares. Build it (`cargo build
-  --release --locked` in `hardware/camera-check/calibrate`) and run
-  `hardware/camera-check/calibrate/target/release/camera-calibrate
-  --boot-pattern` **without `--reference`** (add `--region`
-  around the lit shield if needed): it was within about 0.2 px on normal
-  synthetic pictures. Do not refine that result against `boot.png` or a chart
-  frame. Refining it against `boot.png` with `--ignore 0,0,320,16` made it
-  worse in 139 of 161 runs on synthetic pictures, because the ignored strip
-  hides the top squares.
-- For the still: focus first, keep the whole panel with a margin in the
-  picture and avoid any reflection on a corner square. If the board or the
-  camera moved, find the shield in the new still and read the region (and any
-  rough corners) again.
-- Read standard error. Without `--reference`, the one
-  `camera-calibrate: warning:` line to expect is about the panel's shape: the
-  panel found does not look like a 4:3 screen seen from the front. No warning
-  does not replace the check below.
-- Check the result by eye, with `--save-warped`: the four printed square
-  centres must lie on the real squares of those colours, and the straightened
-  picture must reach all four edges of the panel. A PASS of `camera-compare`
-  does not confirm a calibration (see "Redo it" above).
-- The result is a `corners = [...]` line under `[frdm-mcxa153]`, in panel
-  order, with the date. Then
-  `hardware/camera-check/compare/target/release/camera-compare --calibration
-  ... --screen frdm-mcxa153` (built like the calibrate tool, in `compare/`) and [`camera-check/check.sh`](camera-check/check.sh) work for
-  the shield. `check-selftest.sh` tests the script without hardware.
+BR blue, BL yellow). The one procedure for it is
+[camera-check/README.md](camera-check/README.md#shield-6-first-time-calibration-a-person-once-after-flashing)
+(Shield 6): `camera-calibrate --boot-pattern --region x0,y0,x1,y1`, without
+`--reference`, then a second run with it only as a check. The result is a
+`corners = [...]` line under `[frdm-mcxa153]`, in panel order. Then
+`camera-compare --calibration ... --screen frdm-mcxa153` and
+[`camera-check/check.sh`](camera-check/check.sh) work for the shield.
+`check-selftest.sh` tests the script without hardware.
 - The camera moved by about (+50, +175) px between the M5Stack's calibration
   (2026-12-13) and the shield stills (2026-12-14). On the 2026-12-14 still
   the M5Stack's panel is at about x 920..1070, y 390..540. The M5Stack
-  `corners` therefore still need a refit, using the procedure above, before
+  `corners` therefore still need a refit, using the M5Stack steps above, before
   the next M5Stack check. A refit was tried on 2026-12-22 but could not be
   done because the panel was dark (see "Compare results", 2026-12-22). The
   2026-12-13 corners are kept in the file and are stale.
@@ -429,11 +407,10 @@ How to read them:
 - **old frame: FAIL** with every set of corners and on both stills, plus
   check.sh's own still (01:46:5x UTC). That is expected when nothing is
   lit: there are no lit cells (layout 0.000, present 0/5).
-- **To do:** when the M5Stack shows a known lit frame again (the old frame,
-  or a current scenario after a person flashes it), refit as in
-  "Calibration" ("Redo it when the camera or the board moves"): read new
-  rough corners off a new still, and do not start from the 2026-12-13
-  corners or the shifted ones above. Write the corners to
+- **To do:** when the M5Stack shows line, bar and pie together again (after a
+  person flashes it), refit as in "Calibration" ("Redo it when the camera or
+  the board moves"): read new rough corners off a new still, and do not start
+  from the 2026-12-13 corners or the shifted ones above. Write the corners to
   `tailvision-02.toml` only after the checks there.
 
 ### 2026-12-13
