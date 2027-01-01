@@ -311,6 +311,69 @@ run "$base"
 expect "$work/out" '### Added' '' "<!-- commits: $taken -->" '- Taken back.'
 expect "$work/err" "$warning $revert reverts commit $taken, whose entry is still listed"
 
+start_case "revert of a range of commits"
+commit 'docs: before the range'
+before=$(git rev-parse HEAD)
+commit 'fix: merged by rebase' '' 'Changelog:' '- Rebased one.'
+rebased_one=$id
+commit 'chore: without an entry'
+commit 'feat: merged by rebase too' '' 'Changelog:' '- Rebased two.'
+rebased_two=$id
+last=$(git rev-parse HEAD)
+commit 'revert merge of a branch' '' 'Taken out again.' '' \
+  "Reverts $before..$last (the commits of a rebase merge)."
+range_revert=$id
+commit 'revert it once more, with short ids' '' "Reverts ${before:0:12}..${last:0:12}"
+short_revert=$id
+run "$base"
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out" '### Added' '' "<!-- commits: $rebased_two -->" '- Rebased two.' '' \
+  '### Fixed' '' "<!-- commits: $rebased_one -->" '- Rebased one.'
+expect "$work/err" "$warning $range_revert reverts commit $rebased_one, whose entry is still listed" \
+  "$warning $range_revert reverts commit $rebased_two, whose entry is still listed" \
+  "$warning $short_revert reverts commit $rebased_one, whose entry is still listed" \
+  "$warning $short_revert reverts commit $rebased_two, whose entry is still listed"
+
+start_case "revert of a range that cannot be resolved"
+commit 'fix: stays' '' 'Changelog:' '- Stays.'
+stays=$id
+unknown=0123456789abcdef0123456789abcdef01234567
+head=$(git rev-parse HEAD)
+commit 'revert an unknown start' '' "Reverts $unknown..$head."
+unknown_start=$id
+commit 'revert an unknown end' '' "Reverts $head..$unknown."
+unknown_end=$id
+commit 'revert nothing' '' "Reverts $head..$head."
+nothing=$id
+commit 'fix: after them' '' 'Changelog:' '- After them.'
+after_them=$id
+run "$base"
+[ "$status" -eq 0 ] || fail "exit status $status"
+expect "$work/out" '### Fixed' '' "<!-- commits: $stays -->" '- Stays.' \
+  "<!-- commits: $after_them -->" '- After them.'
+expect "$work/err" "$warning $unknown_start reverts the range $unknown..$head, which cannot be resolved" \
+  "$warning $unknown_end reverts the range $head..$unknown, which cannot be resolved" \
+  "$warning $nothing reverts the range $head..$head, which holds no commit"
+
+start_case "sentences with the word Reverts"
+before=$(git rev-parse HEAD)
+commit 'fix: kept' '' 'Changelog:' '- Kept.'
+kept=$id
+range=$before..$(git rev-parse HEAD)
+commit 'docs: prose' '' 'Reverts are rare here.' 'Reverts the default... for now.' \
+  "Reverts $range would lose the fix, so it stays." "It says: Reverts $range" \
+  "Reverts $range (a guess), which nobody ran." "Reverts ${range/../...}" \
+  'Reverts added..faded' '' '```' "Reverts $range" '```'
+run "$base"
+expect "$work/out" '### Fixed' '' "<!-- commits: $kept -->" '- Kept.'
+expect "$work/err"
+
+start_case "subject that begins with the word Changelog"
+commit 'Changelog corrections for the release' '' '- Not an entry.'
+run "$base"
+expect "$work/out"
+expect "$work/err" "$none"
+
 start_case "ends swapped"
 run "HEAD..$start"
 [ "$status" -eq 0 ] || fail "exit status $status"
