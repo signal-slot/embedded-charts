@@ -53,23 +53,10 @@ charts with chart-bench's `draw_scenario`, as the firmware does.
 
 ## Calibrate with it
 
-1. Reset the board, then send `std` (or run line, bar and pie one after the
-   other, in the order given to `--order`). Opening the serial port may itself
-   reset the board, so keep one session open for all three.
-2. Take a still (see `../../CAMERA.md` "Access").
-3. From `hardware/camera-check/calibrate`, with your still and rough corners:
-
-   ```text
-   cargo run --release --locked -- \
-       --capture still.jpg --reference <refs>/combined.png \
-       --ignore 0,0,320,16 \
-       --corners x0,y0,x1,y1,x2,y2,x3,y3 --save-warped warped.png
-   ```
-
-   Leave the strip out with `--ignore`: the board's label has a time and the
-   board's checksum, render's has its own hash.
-4. Read standard error for warnings and look at `warped.png`, whatever the
-   exit status.
+Follow the steps in [`../../CAMERA.md`, "Calibration"](../../CAMERA.md#calibration).
+They include making this picture. Their commands leave the label strip out with
+`--ignore 0,0,320,16`, because the board's label has a time and the board's
+checksum, and render's has its own hash.
 
 ## How good the fit is
 
