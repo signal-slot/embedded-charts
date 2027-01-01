@@ -438,3 +438,52 @@ fn clipping_target_gauge() {
         let _ = chart.draw(&clipping_series(), &config, viewport, target);
     });
 }
+
+/// Viewports of ordinary size that reach past `i32::MAX`.
+const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+];
+
+/// Every gauge type and needle shape, with threshold zones, hub and title,
+/// with and without a background colour, in [`PAST_LIMIT_VIEWPORTS`]. The
+/// gauge draws no ticks or value text. The last custom sweep is above 1800
+/// degrees.
+#[test]
+fn clipping_target_gauge_past_limit() {
+    let custom = |start_angle, end_angle| GaugeType::Custom {
+        start_angle,
+        end_angle,
+    };
+    for gauge_type in [
+        GaugeType::Semicircle,
+        GaugeType::ThreeQuarter,
+        GaugeType::FullCircle,
+        custom(30.0, 210.0),
+        custom(0.0, 2000.0),
+    ] {
+        for shape in [NeedleShape::Line, NeedleShape::Arrow, NeedleShape::Pointer] {
+            let chart = GaugeChart::<Rgb565>::builder()
+                .gauge_type(gauge_type)
+                .value_range(0.0, 3.0)
+                .needle_style(shape, Rgb565::BLUE, 0.8, 3)
+                .with_title("T")
+                .add_threshold_zone(0.0, 1.0, Rgb565::GREEN)
+                .add_threshold_zone(1.0, 3.0, Rgb565::RED)
+                .build()
+                .unwrap();
+            for background in [None, Some(Rgb565::BLACK)] {
+                let mut config = chart.config().clone();
+                config.background_color = background;
+                // Shown if the test fails.
+                println!("{gauge_type:?} {shape:?} background {background:?}");
+                assert_draws_clipped(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                    chart
+                        .draw(&clipping_series(), &config, viewport, target)
+                        .unwrap();
+                });
+            }
+        }
+    }
+}
