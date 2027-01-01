@@ -1,0 +1,39 @@
+diff --git a/src/chart/line.rs b/src/chart/line.rs
+index 0039a376..5d9aa5ce 100644
+--- a/src/chart/line.rs
++++ b/src/chart/line.rs
+@@ -1778,6 +1778,17 @@ where
+         // drawn above.
+         #[cfg(feature = "anti-aliasing")]
+         if let Some(aa) = anti_alias.filter(|_| !smoothed) {
++            // Relative to the viewport: far from the origin an `f32` has too
++            // few bits left for the fraction of a pixel.
++            // A target at the end of the `i32` range cannot be moved.
++            let first = target.bounding_box().top_left;
++            let origin = Some(viewport.top_left)
++                .filter(|o| first.x.checked_sub(o.x).is_some())
++                .filter(|o| first.y.checked_sub(o.y).is_some())
++                .unwrap_or_default();
++            let plot = Rectangle::new(mapping.plot.top_left - origin, mapping.plot.size);
++            let mapping = Mapping { plot, ..mapping };
++            let target = &mut target.translated(origin);
+             if let Some(fill_color) = Self::fill_color(self.style) {
+                 Self::draw_aa_over_fill(
+                     self.style,
+diff --git a/tests/aa_clipped_targets.rs b/tests/aa_clipped_targets.rs
+index fc89f1d5..97bf4a17 100644
+--- a/tests/aa_clipped_targets.rs
++++ b/tests/aa_clipped_targets.rs
+@@ -361,9 +361,9 @@ mod aa {
+             240,
+             |v| line_rgb565(v, true, false),
+             [
+-                0x7b97dcf7e0136f0d, // plain
+-                0xeaca9c4d49239165, // clipped
+-                0x6e074db6a6f6d9c5, // translated
++                0xb866b3d8a1d24275, // plain
++                0x1ef8fca152a3d25d, // clipped
++                0x0f0b940931be350d, // translated
+             ],
+         );
+     }
