@@ -26,10 +26,12 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use embedded_charts::{
-    animation::{ChartAnimator, EasingFunction},
+    animation::{ChartAnimator, EasingFunction, TimeBasedProgress},
     axes::{
-        AxisOrientation, AxisPosition, AxisScale, AxisScaleType, CustomAxisBuilder, CustomScale,
-        LinearAxis, LinearAxisBuilder, LinearScale, LogarithmicScale, ScaleConfig, ScaleTransform,
+        traits::{Axis, AxisValue, TickGenerator},
+        AxisOrientation, AxisPosition, AxisScale, AxisScaleType, AxisStyle, CustomAxisBuilder,
+        CustomScale, LinearAxis, LinearAxisBuilder, LinearScale, LinearTickGenerator,
+        LogTickGenerator, LogarithmicScale, ScaleConfig, ScaleTransform,
     },
     chart::{
         traits::{Chart, ChartBuilder, ChartConfig, Margins},
@@ -44,12 +46,19 @@ use embedded_charts::{
             AggregationConfig, AggregationStrategy, DataAggregation, DownsamplingConfig,
         },
         calculate_bounds,
-        streaming::{StreamingConfig, StreamingDataSource, UnifiedStreamingBuffer},
+        streaming::{
+            StreamingChartManager, StreamingConfig, StreamingDataPipeline, StreamingDataSource,
+            UnifiedStreamingBuffer,
+        },
         validate_point, FloatBounds, OverflowMode, Point2D, PointRingBuffer, RingBufferConfig,
         RingBufferEvent, StaticDataSeries,
     },
     error::{ChartError, ChartResult, DataError, LayoutError},
-    grid::{GridBuilder, GridSpacing},
+    grid::{
+        traits::{Grid, TickAlignedGrid},
+        GridBuilder, GridSpacing, GridStyle, GridSystem, GridVisibility, TickBasedGrid,
+        TickBasedGridBuilder,
+    },
     layout::{ChartLayout, ComponentPositioning, LegendPosition, Viewport},
     legend::{
         types::{CompactLegendEntry, CustomLegendEntry, SymbolShape},
@@ -59,9 +68,18 @@ use embedded_charts::{
         StandardLegendRenderer, TextStyle,
     },
     math::{interpolation::InterpolationType, NumericConversion},
-    style::{ColorInterpolation, ColorUtils, LinePattern},
+    render::{
+        text::TextRenderer, AnimationFrameRenderer, ChartRenderer, ClippingRenderer,
+        PrimitiveRenderer,
+    },
+    style::{
+        ColorInterpolation, ColorUtils, FillStyle, GradientDirection, LinePattern, LineStyle,
+        LinearGradient, PatternFill, PatternType, RadialGradient, StrokeStyle, Theme,
+    },
 };
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
+use embedded_graphics::{
+    mono_font::ascii::FONT_6X10, pixelcolor::Rgb565, prelude::*, primitives::Rectangle,
+};
 
 const NAN: f32 = f32::NAN;
 const INF: f32 = f32::INFINITY;
@@ -203,12 +221,18 @@ fn nan_bounds() {
     assert_eq!((bounds.min_y, bounds.max_y), (2.0, 2.0));
 }
 
-fn nan_draws() {
+fn no_finite_point() {
     fn check<C>(chart: &C)
     where
         C: Chart<Rgb565, Config = ChartConfig<Rgb565>, Data = Series>,
     {
-        for data in unusable() {
+        let infinite = [
+            values(&[INF, INF]),
+            values(&[INF, -INF]),
+            series(&[(INF, 0.0), (-INF, 1.0)]),
+            series(&[(NAN, 0.0), (1.0, INF)]),
+        ];
+        for data in unusable().into_iter().chain(infinite) {
             let (result, screen) = draw(chart, &data, 10);
             let expected = Err(ChartError::DataError(DataError::InsufficientData));
             assert_eq!(result, expected);
@@ -219,7 +243,6 @@ fn nan_draws() {
     check(&LineChart::builder().with_x_axis(x_axis()).build().unwrap());
     check(&CurveChart::new());
     check(&CurveChart::builder().with_x_axis(x_axis()).build().unwrap());
-    check(&ScatterChart::new());
 
     // A bar chart has no error for such data.
     let bar = BarChart::new();
@@ -238,6 +261,64 @@ fn nan_draws() {
         let (result, screen) = draw(&bar, &values(&[y, y]), 10);
         assert_eq!(result, Ok(()));
         assert_eq!(screen.ink(), [], "no bar for {y}");
+    }
+}
+
+fn scatter_nan() {
+    let scatter = ScatterChart::new();
+    for data in unusable() {
+        let (result, screen) = draw(&scatter, &data, 10);
+        let expected = Err(ChartError::DataError(DataError::InsufficientData));
+        assert_eq!(result, expected);
+        assert!(screen.0.is_empty());
+    }
+    for y in [INF, -INF] {
+        let (result, screen) = draw(&scatter, &values(&[y, y]), 10);
+        assert_eq!(result, Ok(()));
+        assert_eq!(screen.ink(), []);
+        assert_eq!(screen.0.len(), 100 * 100, "background");
+    }
+}
+
+fn marker(color: Rgb565) -> MarkerStyle<Rgb565> {
+    MarkerStyle {
+        shape: MarkerShape::Circle,
+        size: 5,
+        color,
+        visible: true,
+    }
+}
+
+fn line_gap() {
+    let line = LineChart::builder().fill_area(Rgb565::BLUE);
+    let line = line.with_markers(marker(Rgb565::MAGENTA)).build().unwrap();
+    // The points are in the columns 10, 30, 50, 69 and 89.
+    let ys = |y| values(&[10.0, 20.0, y, 20.0, 10.0]);
+    let in_gap = |ink: &[(i32, i32)]| ink.iter().filter(|p| (34..66).contains(&p.0)).count();
+    let before_gap = |ink: &[(i32, i32)]| {
+        let ink = ink.iter().filter(|p| p.0 < 29);
+        ink.copied().collect::<Vec<_>>()
+    };
+    let finite = draw(&line, &ys(15.0), 10).1.ink();
+    assert!(in_gap(&finite) > 0);
+    for y in [NAN, INF, -INF] {
+        let (result, screen) = draw(&line, &ys(y), 10);
+        assert_eq!(result, Ok(()));
+        let ink = screen.ink();
+        assert_eq!(in_gap(&ink), 0, "{y}");
+        assert_eq!(before_gap(&ink), before_gap(&finite), "{y}");
+
+        let (result, screen) = draw(&CurveChart::new(), &ys(y), 10);
+        assert_eq!(result, Ok(()));
+        let ink = screen.ink();
+        assert_eq!(in_gap(&ink), 0, "{y}");
+        // The finite points still fill the height of the plot.
+        let rows = ink.iter().map(|p| p.1);
+        assert_eq!((rows.clone().min(), rows.max()), (Some(10), Some(89)));
+
+        let scatter = draw(&ScatterChart::new(), &ys(y), 10).1.ink();
+        let without = series(&[(0.0, 10.0), (1.0, 20.0), (3.0, 20.0), (4.0, 10.0)]);
+        assert_eq!(scatter, draw(&ScatterChart::new(), &without, 10).1.ink());
     }
 }
 
@@ -1317,12 +1398,564 @@ fn legend_size() {
     }
 }
 
+/// Data that leaves the range 0..20 of the y axis.
+fn cut_at_plot_area() {
+    fn check<C>(chart: &C)
+    where
+        C: Chart<Rgb565, Config = ChartConfig<Rgb565>, Data = Series>,
+    {
+        for y in [40.0, -200.0, 1e5, -1e9] {
+            let (result, screen) = draw(chart, &values(&[10.0, 10.0, y, 10.0, 10.0]), 10);
+            assert_eq!(result, Ok(()));
+            // Between the points in the columns 30 and 50, up or down to the edge.
+            let line = screen.of(Rgb565::GREEN);
+            assert!(line.iter().all(|p| (10..90).contains(&p.1)), "{y}");
+            let rows = line.iter().filter(|p| (28..50).contains(&p.0)).map(|p| p.1);
+            if y > 0.0 {
+                assert!(rows.min().unwrap() <= 12, "{y}");
+            } else {
+                // The axis covers the last rows.
+                assert!(rows.max().unwrap() >= 86, "{y}");
+            }
+            let markers = screen.of(Rgb565::MAGENTA);
+            assert!(!markers.is_empty());
+            assert!(!markers.iter().any(|p| (44..56).contains(&p.0)), "{y}");
+            let fill = screen.of(Rgb565::BLUE);
+            assert!(!fill.is_empty() && fill.iter().all(|p| (10..90).contains(&p.1)));
+        }
+    }
+    let line = LineChart::builder().line_color(Rgb565::GREEN);
+    let line = line
+        .with_markers(marker(Rgb565::MAGENTA))
+        .fill_area(Rgb565::BLUE);
+    let line = line.with_x_axis(x_axis()).with_y_axis(y_axis(20.0));
+    check(&line.build().unwrap());
+    let curve = CurveChart::builder().line_color(Rgb565::GREEN);
+    let curve = curve.interpolation_type(InterpolationType::Linear);
+    let curve = curve
+        .with_markers(marker(Rgb565::MAGENTA))
+        .fill_area(Rgb565::BLUE);
+    let curve = curve.with_x_axis(x_axis()).with_y_axis(y_axis(20.0));
+    check(&curve.build().unwrap());
+}
+
+fn cut_at_viewport() {
+    let viewport = Rectangle::new(Point::new(50, 50), Size::new(100, 100));
+    let line = LineChart::builder().line_color(Rgb565::GREEN).line_width(5);
+    let line = line.with_markers(marker(Rgb565::MAGENTA));
+    let line = line.with_x_axis(x_axis()).with_y_axis(y_axis(30.0));
+    let line = line.build().unwrap();
+    for margin in [0, 10] {
+        let mut screen = Screen::default();
+        let result = line.draw(&values(&YS), &config(margin), viewport, &mut screen);
+        assert_eq!(result, Ok(()));
+        assert!(!screen.ink().is_empty());
+        for (x, y) in screen.ink() {
+            assert!(viewport.contains(Point::new(x, y)), "{x}, {y}");
+        }
+    }
+}
+
+fn single_point() {
+    fn dot<C>(chart: &C)
+    where
+        C: Chart<Rgb565, Config = ChartConfig<Rgb565>, Data = Series>,
+    {
+        let (result, screen) = draw(chart, &values(&[5.0]), 10);
+        assert_eq!(result, Ok(()));
+        assert_eq!(screen.ink().len(), 3 * 3);
+    }
+    dot(&LineChart::builder().line_width(3).build().unwrap());
+    dot(&CurveChart::builder().line_width(3).build().unwrap());
+    let stacked_lines = AnimatedStackedLineChart::builder().build().unwrap();
+    let (result, screen) = draw(&stacked_lines, &stacked(&[&[5.0], &[5.0]]), 10);
+    assert_eq!(result, Ok(()));
+    for color in [Rgb565::RED, Rgb565::BLUE] {
+        assert!(!screen.of(color).is_empty());
+    }
+}
+
+fn anti_aliased_line() {
+    #[cfg(feature = "anti-aliasing")]
+    {
+        let line = |smooth| {
+            let line = LineChart::builder().line_color(Rgb565::WHITE).line_width(3);
+            line.smooth(smooth).anti_alias(Rgb565::BLACK)
+        };
+        let pixels = |smooth| {
+            let screen = draw(&line(smooth).build().unwrap(), &values(&YS), 10).1;
+            screen.of(Rgb565::WHITE)
+        };
+        assert_ne!(pixels(true), pixels(false));
+
+        for smooth in [false, true] {
+            let filled = line(smooth).fill_area(Rgb565::BLUE).build().unwrap();
+            let mut config = config(10);
+            config.background_color = Some(Rgb565::BLACK);
+            let mut screen = Screen::default();
+            filled
+                .draw(&values(&YS), &config, area(100, 100), &mut screen)
+                .unwrap();
+            // The line is white and the background black, so the seam was grey.
+            let plain = [Rgb565::WHITE, Rgb565::BLACK, Rgb565::BLUE];
+            let seam = screen.0.iter().filter(|((x, y), c)| {
+                !plain.contains(c)
+                    && screen.0.get(&(*x, y + 1)) == Some(&Rgb565::BLUE)
+                    && c.b().abs_diff(c.r()) <= 1
+            });
+            assert_eq!(seam.count(), 0);
+        }
+    }
+}
+
+/// Labels of the major ticks and values of the minor ticks.
+fn ticks<T: AxisValue>(min: T, max: T, minor: usize) -> (Vec<String>, Vec<T>) {
+    let generator = LinearTickGenerator::new(5);
+    let generator = match minor {
+        0 => generator,
+        _ => generator.with_minor_ticks(minor),
+    };
+    let ticks = generator.generate_ticks(min, max, 32);
+    let labels = ticks.iter().filter_map(|t| t.label.as_ref());
+    let minor = ticks.iter().filter(|t| !t.is_major).map(|t| t.value);
+    (labels.map(|l| l.to_string()).collect(), minor.collect())
+}
+
+fn axis_ticks() {
+    let labels = |min: f32, max: f32| ticks(min, max, 0).0;
+    assert_eq!(labels(0.0, 1.0), ["0.0", "0.5", "1.0"]);
+    assert_eq!(labels(-45.0, 45.0), ["-40", "-20", "0", "20", "40"]);
+    assert_eq!(labels(13.0, 97.0), ["20", "40", "60", "80"]);
+    assert_eq!(labels(0.0, 1e10), ["0", "5e9", "1e10"]);
+    assert_eq!(ticks(-45, 45, 0).0, labels(-45.0, 45.0));
+    // An axis that already had ticks keeps them.
+    assert_eq!(labels(0.0, 100.0), ["0", "50", "100"]);
+}
+
+fn exact_ticks() {
+    let (labels, minor) = ticks(0, 8, 4);
+    assert_eq!(labels, ["0", "2", "4", "6", "8"]);
+    assert_eq!(minor, [1, 3, 5, 7]);
+    let expected = ["1700000000", "1700001000", "1700002000", "1700003000"];
+    assert_eq!(ticks(1_700_000_000, 1_700_003_600, 0).0, expected);
+    assert_eq!(ticks(1.7e9_f32, 1_700_003_600_f32, 0).0, expected);
+    assert!(ticks(i32::MIN, i32::MAX, 0).0.len() >= 2);
+}
+
+fn format_value() {
+    assert_eq!(AxisValue::format(&42.7_f32).as_str(), "42.7");
+    assert_eq!(AxisValue::format(&3e9_f32).as_str(), "3e9");
+    assert_eq!(AxisValue::format(&42.0_f32).as_str(), "42");
+}
+
+fn nice_step() {
+    for (value, step) in [(0.03, 0.05), (0.3, 0.5), (1e17, 1e17), (3.0, 5.0)] {
+        assert_eq!(<f32 as AxisValue>::nice_step(value), step);
+    }
+}
+
+fn label_color() {
+    let mut style = AxisStyle::new();
+    style.labels.color = Rgb565::MAGENTA;
+    let mut screen = Screen::default();
+    let plot = Rectangle::new(Point::new(30, 30), Size::new(60, 40));
+    x_axis().with_style(style).draw(plot, &mut screen).unwrap();
+    assert!(!screen.of(Rgb565::MAGENTA).is_empty());
+}
+
+fn log_ticks() {
+    let ticks = |min, max| {
+        let scale = LogarithmicScale::base10(ScaleConfig::new(min, max)).unwrap();
+        scale.get_ticks(10).unwrap().to_vec()
+    };
+    assert_eq!(ticks(1.0, 1000.0), [1.0, 10.0, 100.0, 1000.0]);
+    let all: Vec<f32> = (1..=10).map(|i| i as f32 * 1000.0).collect();
+    assert_eq!(ticks(1000.0, 10_000.0), all);
+}
+
+fn log_tick_generator() {
+    let ticks = |min: f32, max, count| {
+        let ticks = LogTickGenerator::new().generate_ticks(min, max, count);
+        let ticks = ticks
+            .iter()
+            .map(|t| (t.value, t.label.as_ref().unwrap().to_string()));
+        ticks.collect::<Vec<_>>()
+    };
+    let spread: Vec<f32> = ticks(1.0, 1e20, 5).iter().map(|t| t.0).collect();
+    assert_eq!(spread, [1.0, 1e5, 1e10, 1e15, 1e20]);
+    let all: Vec<f32> = ticks(1.0, 1000.0, 5).iter().map(|t| t.0).collect();
+    assert_eq!(all, [1.0, 10.0, 100.0, 1000.0]);
+    assert_eq!(ticks(0.001, 1.0, 5)[0], (0.001, "0.001".to_string()));
+}
+
+fn scale_labels() {
+    let label = |min, max, value| {
+        let scale = LinearScale::new(ScaleConfig::new(min, max)).unwrap();
+        scale.format_value(value).to_string()
+    };
+    assert_eq!(label(2.0, 3.0, 2.5), "2.5");
+    assert_eq!(label(0.0, 5000.0, 1150.0), "1.2k");
+    let scale = LogarithmicScale::base10(ScaleConfig::new(0.001, 1000.0)).unwrap();
+    assert_eq!(scale.format_value(0.99).as_str(), "10^0");
+}
+
+fn include_zero() {
+    let first = |include_zero| {
+        let mut limits = ScaleConfig::new(2.0, 9.0);
+        limits.include_zero = include_zero;
+        LinearScale::new(limits).unwrap().get_ticks(5).unwrap()[0]
+    };
+    assert_eq!((first(true), first(false)), (0.0, 2.0));
+}
+
+/// A horizontal axis over 0..4 with 21 ticks.
+fn dense_axis() -> LinearAxis<f32, Rgb565> {
+    x_axis().with_tick_generator(LinearTickGenerator::new(5).with_minor_ticks(4))
+}
+
+fn grid_at_ticks() {
+    let expected: Vec<i32> = (0..=20).map(|i| i * 10).collect();
+    let columns = |screen: Screen| {
+        let columns = screen.0.keys().filter(|p| p.1 == 25).map(|p| p.0);
+        columns.collect::<Vec<_>>()
+    };
+    let (axis, plot) = (dense_axis(), area(201, 50));
+    let mut screen = Screen::default();
+    let no_axis = None::<&LinearAxis<f32, Rgb565>>;
+    GridSystem::new()
+        .draw_with_axes(plot, Some(&axis), no_axis, &mut screen)
+        .unwrap();
+    assert_eq!(columns(screen), expected);
+    let mut screen = Screen::default();
+    let grid = TickBasedGrid::<f32, Rgb565>::vertical().with_major_ticks_only(false);
+    grid.draw_with_axis(plot, &axis, &mut screen).unwrap();
+    assert_eq!(columns(screen), expected);
+}
+
+fn grid_settings() {
+    let builder = || {
+        let grid = GridBuilder::<Rgb565>::new().horizontal_linear(GridSpacing::Pixels(20));
+        grid.vertical_linear(GridSpacing::Pixels(20))
+    };
+    let draw = |grid: GridBuilder<Rgb565>| {
+        let mut screen = Screen::default();
+        grid.build().draw(area(100, 100), &mut screen).unwrap();
+        screen
+    };
+    let plain = draw(builder());
+    let mut style = GridStyle::default();
+    style.major.line.line_style.color = Rgb565::MAGENTA;
+    for grid in [
+        builder().style(style.clone()),
+        builder().major_grid(style.major.clone()),
+    ] {
+        assert_eq!(draw(grid).of(Rgb565::MAGENTA).len(), plain.0.len());
+    }
+    assert_ne!(draw(builder().minimal()).0, plain.0);
+
+    // Columns 10 and rows 10 lie between the lines.
+    let lines = |screen: &Screen| {
+        let keys = || screen.0.keys();
+        let across = keys().filter(|p| p.0 == 10).count();
+        (across, keys().filter(|p| p.1 == 10).count())
+    };
+    let visibility = |horizontal, vertical| {
+        let mut visibility = GridVisibility::default();
+        visibility.horizontal = horizontal;
+        visibility.vertical = vertical;
+        builder().visibility(visibility)
+    };
+    assert_eq!(lines(&plain), (4, 4));
+    assert_eq!(lines(&draw(visibility(false, true))), (0, 4));
+    assert_eq!(lines(&draw(visibility(true, false))), (4, 0));
+    let with_axis = |vertical| {
+        let mut screen = Screen::default();
+        let no_axis = None::<&LinearAxis<f32, Rgb565>>;
+        let grid = visibility(true, vertical).build();
+        grid.draw_with_axes(area(100, 50), Some(&x_axis()), no_axis, &mut screen)
+            .unwrap();
+        !screen.0.is_empty()
+    };
+    assert!(with_axis(true) && !with_axis(false));
+
+    let hidden = TickBasedGridBuilder::<f32, Rgb565>::horizontal().visible(false);
+    assert!(!hidden.build().is_visible());
+}
+
+fn bar_entry() -> LegendEntryType<Rgb565> {
+    LegendEntryType::Bar {
+        color: Rgb565::RED,
+        border_color: None,
+        border_width: 0,
+    }
+}
+
+fn legend_spacing() {
+    for (style, start, size) in [
+        (LegendStyle::default(), 25, (114, 16)),
+        (LegendStyle::professional(), 36, (143, 18)),
+        (LegendStyle::compact(), 22, (101, 12)),
+        (LegendStyle::minimal(), 16, (88, 10)),
+    ] {
+        let size = Size::new(size.0, size.1);
+        let mut style: LegendStyle<Rgb565> = style;
+        style.text.color = Rgb565::MAGENTA;
+        let standard = StandardLegendBuilder::new().orientation(LegendOrientation::Horizontal);
+        let standard = standard.style(style.clone());
+        let standard = standard.add_entry("Alpha", bar_entry()).unwrap();
+        let standard = standard.add_entry("Beta", bar_entry()).unwrap();
+        let standard = standard.build().unwrap();
+        let mut default = DefaultLegend::new(LegendPlace::Right);
+        default.set_orientation(LegendOrientation::Horizontal);
+        default.set_style(style);
+        default.add_entry("Alpha", bar_entry()).unwrap();
+        default.add_entry("Beta", bar_entry()).unwrap();
+        assert_eq!(standard.calculate_size(), size);
+        assert_eq!(default.calculate_size(), size);
+        let mut screens = [Screen::default(), Screen::default()];
+        StandardLegendRenderer::new()
+            .render(&standard, area(200, 40), &mut screens[0])
+            .unwrap();
+        DefaultLegendRenderer::new()
+            .render(&default, area(200, 40), &mut screens[1])
+            .unwrap();
+        for screen in screens {
+            assert_eq!(screen.of(Rgb565::MAGENTA)[0].0, start);
+        }
+    }
+}
+
+fn legend_overflow() {
+    let mut legend = DefaultLegend::new(LegendPlace::Right);
+    for label in ["A", "B", "C", "D"] {
+        legend.add_entry(label, bar_entry()).unwrap();
+    }
+    let size = legend.calculate_size();
+    let last_row = |height| {
+        let mut screen = Screen::default();
+        DefaultLegendRenderer::new()
+            .render(&legend, area(size.width, height), &mut screen)
+            .unwrap();
+        screen.rows_of(Rgb565::RED).unwrap().1
+    };
+    assert!(last_row(40) < 40);
+    assert!(last_row(size.height) > 60);
+}
+
+fn compact_legend_size() {
+    fn check<L: Legend<Rgb565>>(mut legend: L, size: Size, entry: impl Fn(&str) -> L::Entry) {
+        assert_eq!(legend.calculate_size(), Size::zero());
+        legend.add_entry(entry("Alpha")).unwrap();
+        assert_eq!(legend.calculate_size(), size);
+        legend.entries_mut()[0].set_visible(false);
+        assert_eq!(legend.calculate_size(), Size::zero());
+    }
+    let place = LegendPlace::Right;
+    // The symbol with its gap, and five characters. The styles differ.
+    check(
+        CompactLegend::new(place),
+        Size::new(22 + 5 * 6, 12),
+        |label| CompactLegendEntry::new(label, bar_entry()).unwrap(),
+    );
+    check(
+        CustomLegend::new(place),
+        Size::new(28 + 5 * 6, 16),
+        |label| CustomLegendEntry::new(label, bar_entry()).unwrap(),
+    );
+}
+
+fn frame_rate() {
+    for (rate, expected) in [(30, 300), (60, 600)] {
+        let mut renderer = AnimationFrameRenderer::new(rate);
+        renderer.update(0);
+        let frames = (1..=10_000).filter(|ms| renderer.update(*ms)).count();
+        assert_eq!(frames, expected);
+        let after_stall = [(); 4].map(|()| renderer.update(20_000));
+        assert_eq!(after_stall, [true, true, false, false]);
+    }
+    // 100 ms per frame: 50 ms before the clock wraps and 50 ms after it.
+    let mut renderer = AnimationFrameRenderer::new(10);
+    renderer.update(u32::MAX - 49);
+    assert!(!renderer.update(0));
+    assert!(renderer.update(50));
+}
+
+fn time_progress() {
+    let progress = TimeBasedProgress::new(100);
+    assert_eq!(progress.progress_from_elapsed(53), 53);
+    assert_eq!(progress.progress_from_elapsed(100), 100);
+}
+
+fn latency() {
+    let mut buffer = UnifiedStreamingBuffer::<16>::new();
+    let mut manager = StreamingChartManager::<4>::new();
+    for i in 0..10 {
+        buffer.push(Point2D::new(i as f32, 0.0)).unwrap();
+        manager.update(16).unwrap();
+    }
+    assert_eq!(buffer.metrics().avg_latency_us, 0);
+    assert_eq!(manager.metrics().avg_update_latency_us, 0);
+}
+
+fn total_processed() {
+    let mut pipeline = StreamingDataPipeline::<Point2D, 16>::new(30);
+    let mut source = StreamingDataSource::new(1);
+    for i in 0..3 {
+        source.update(Point2D::new(i as f32, 0.0)).unwrap();
+    }
+    pipeline.add_source(source).unwrap();
+    assert_eq!(pipeline.metrics().total_processed, 0);
+    pipeline.update(16).unwrap();
+    assert_eq!(pipeline.metrics().total_processed, 3);
+}
+
+fn themes() {
+    type Colors = (u8, u8, u8);
+    let rgb = |c: Rgb565| (c.r(), c.g(), c.b());
+    // One changed colour of each theme: the old value and the new one.
+    let changed: [(Rgb565, Colors, Colors); 7] = [
+        (Theme::light().success, (4, 49, 11), (0, 42, 8)),
+        (Theme::vibrant().primary, (29, 18, 19), (28, 16, 18)),
+        (Theme::nature().warning, (27, 41, 4), (23, 34, 0)),
+        (Theme::ocean().secondary, (0, 47, 31), (0, 38, 25)),
+        (Theme::sunset().primary, (31, 24, 8), (29, 21, 6)),
+        (Theme::minimal().secondary, (13, 28, 16), (17, 29, 18)),
+        (Theme::retro().secondary, (27, 41, 4), (21, 31, 0)),
+    ];
+    for (color, old, new) in changed {
+        assert_eq!(rgb(color), new, "was {old:?}");
+    }
+    let pastel = Theme::<Rgb565>::pastel();
+    assert_eq!(rgb(pastel.background), (6, 11, 8));
+    assert_eq!(rgb(pastel.text), (30, 61, 30));
+    assert_eq!(rgb(pastel.primary), (18, 49, 31), "as before");
+    // As in 0.4.0.
+    assert_eq!(rgb(Theme::dark().primary), (12, 41, 31));
+    assert_eq!(rgb(Theme::cyberpunk().primary), (0, 63, 15));
+}
+
+fn grid_inside_area() {
+    let grid = |length, spacing| {
+        let mut screen = Screen::default();
+        let line = LineStyle::solid(Rgb565::RED);
+        ChartRenderer::draw_grid(area(length, length), spacing, &line, &mut screen).unwrap();
+        screen
+    };
+    assert_eq!(grid(40, Size::new(10, 10)).columns(), Some((0, 39)));
+    let closed = grid(41, Size::new(10, 10));
+    assert!(closed.0.contains_key(&(40, 5)), "the closing line");
+    let rows_only = grid(40, Size::new(0, 10));
+    assert_eq!(rows_only.0.len(), 4 * 40);
+}
+
+fn dashed_lines() {
+    let pixels = |pattern| {
+        let mut style = LineStyle::solid(Rgb565::RED);
+        style.pattern = pattern;
+        let mut screen = Screen::default();
+        ChartRenderer::draw_line(Point::new(0, 5), Point::new(59, 5), &style, &mut screen).unwrap();
+        screen.ink().len()
+    };
+    assert_eq!(pixels(LinePattern::Solid), 60);
+    for pattern in [
+        LinePattern::Dashed,
+        LinePattern::Dotted,
+        LinePattern::DashDot,
+    ] {
+        assert!((1..60).contains(&pixels(pattern)));
+    }
+}
+
+fn shape_fills() {
+    let gradient =
+        LinearGradient::simple(Rgb565::RED, Rgb565::BLUE, GradientDirection::Horizontal).unwrap();
+    let pattern = PatternFill::new(
+        Rgb565::RED,
+        Rgb565::BLUE,
+        PatternType::Checkerboard { size: 4 },
+    );
+    let gradient = FillStyle::linear_gradient(gradient);
+    for fill in [Some(&gradient), Some(&FillStyle::pattern(pattern))] {
+        let (a, b, c) = (Point::new(5, 5), Point::new(35, 5), Point::new(20, 35));
+        let mut screens = [(); 4].map(|()| Screen::default());
+        let [rectangle, circle, triangle, diamond] = &mut screens;
+        ChartRenderer::draw_rectangle(area(20, 20), None, fill, rectangle).unwrap();
+        ChartRenderer::draw_circle(c, 10, None, fill, circle).unwrap();
+        PrimitiveRenderer::draw_triangle(a, b, c, None, fill, triangle).unwrap();
+        PrimitiveRenderer::draw_diamond(c, 20, None, fill, diamond).unwrap();
+        for screen in screens {
+            assert!(!screen.of(Rgb565::RED).is_empty());
+            assert!(screen.ink().len() > 100);
+        }
+    }
+}
+
+fn gradient_edges() {
+    let rectangle = Rectangle::new(Point::new(5, 5), Size::new(40, 40));
+    let check = |screen: Screen| {
+        let ink = screen.ink();
+        assert_eq!(ink.len(), 40 * 40);
+        assert!(ink.iter().all(|p| rectangle.contains(Point::new(p.0, p.1))));
+    };
+    for direction in [
+        GradientDirection::Diagonal,
+        GradientDirection::ReverseDiagonal,
+    ] {
+        let gradient: LinearGradient<Rgb565, 8> =
+            LinearGradient::simple(Rgb565::RED, Rgb565::BLUE, direction).unwrap();
+        let mut screen = Screen::default();
+        ChartRenderer::draw_linear_gradient_rect_rgb565(rectangle, &gradient, &mut screen).unwrap();
+        check(screen);
+    }
+    let gradient: RadialGradient<Rgb565, 8> =
+        RadialGradient::simple(Rgb565::RED, Rgb565::BLUE, Point::new(50, 50)).unwrap();
+    let mut screen = Screen::default();
+    ChartRenderer::draw_radial_gradient_rect_rgb565(rectangle, &gradient, &mut screen).unwrap();
+    check(screen);
+}
+
+fn shape_outlines() {
+    let stroke = StrokeStyle::new(Rgb565::BLUE, 1);
+    let fill = FillStyle::solid(Rgb565::RED);
+    let center = Point::new(50, 50);
+    let (a, b, c) = (Point::new(10, 10), Point::new(60, 10), Point::new(35, 60));
+    let outlines = |fill| {
+        let mut screens = [Screen::default(), Screen::default()];
+        let [diamond, triangle] = &mut screens;
+        PrimitiveRenderer::draw_diamond(center, 40, Some(&stroke), fill, diamond).unwrap();
+        PrimitiveRenderer::draw_triangle(a, b, c, Some(&stroke), fill, triangle).unwrap();
+        screens.map(|screen| screen.of(Rgb565::BLUE))
+    };
+    let [diamond, triangle] = outlines(None);
+    // Each row between the two tips has one pixel on the left and one on the right.
+    assert_eq!(diamond.iter().filter(|p| p.1 == 40).count(), 2);
+    // A fill hides no part of the outline.
+    assert_eq!(outlines(Some(&fill)), [diamond, triangle]);
+}
+
+fn clipped_line() {
+    let bounds = Rectangle::new(Point::new(10, 10), Size::new(80, 60));
+    let (start, end) = (Point::new(50, 40), Point::new(100, 40));
+    let clipped = ClippingRenderer::clip_line(start, end, bounds);
+    assert_eq!(clipped, Some((start, Point::new(89, 40))));
+    let empty = Rectangle::new(Point::new(50, 40), Size::zero());
+    assert_eq!(ClippingRenderer::clip_line(start, end, empty), None);
+}
+
+fn text_size() {
+    let size = |text| TextRenderer::text_size::<Rgb565>(text, &FONT_6X10);
+    assert_eq!(size("°C"), Size::new(12, 10));
+    assert_eq!(size("ab\nc"), Size::new(12, 20));
+}
+
 /// The first cell of each row, in the order of the guide, and its check.
 #[rustfmt::skip]
-const ROWS: [(&str, fn()); 62] = [
+const ROWS: [(&str, fn()); 94] = [
     ("Ask `SimpleDashboard::get_all_viewports` or `DashboardLayout::calculate_viewports` for more panels than the grid has cells", too_many_panels),
     ("Call `calculate_bounds`, or `bounds()` on a series, when every point has a NaN coordinate", nan_bounds),
-    ("Draw a `LineChart`, `CurveChart` or `ScatterChart` with data in which every point has a NaN coordinate", nan_draws),
+    ("Draw a `LineChart` or `CurveChart` with data in which no point is finite", no_finite_point),
+    ("Draw a `ScatterChart` with data in which every point has a NaN coordinate", scatter_nan),
+    ("Draw a `LineChart`, `CurveChart` or `ScatterChart` with a NaN or infinite value among finite ones", line_gap),
     ("Call `validate_point` with a NaN coordinate", nan_points),
     ("Call `LinearAxisBuilder::build` or `CustomAxisBuilder::build` with a NaN or infinite limit", axis_limits),
     ("Build a gauge with `value_range` where both ends are equal, one is NaN or infinite, or `max - min` overflows `f32`", gauge_ranges),
@@ -1340,13 +1973,17 @@ const ROWS: [(&str, fn()); 62] = [
     ("Call `rate_of_change`", rate_of_change),
     ("Push into a `UnifiedStreamingBuffer` or `StreamingDataSource` that is more than 80 % full, with the default `StreamingConfig` (`animations`)", full_streaming_buffer),
     ("Read `StreamingMetrics::dropped_points` (`animations`)", dropped_points),
+    ("Read `avg_latency_us` or `avg_update_latency_us` of the streaming metrics (`animations`)", latency),
+    ("Read `PipelineMetrics::total_processed` (`animations`)", total_processed),
     ("Call `downsample_uniform` with `preserve_endpoints` (the default)", uniform_endpoints),
     ("Call `downsample_lttb`", lttb_points),
     ("Call `aggregate` with `Median` on groups of more than 32 points, or with `Median`, `Max`, `Min` or `MinMax` on data with NaN values", aggregate_groups),
     ("Call `FloatBounds::nice_bounds`", nice_bounds),
-    ("Call `Point2D::distance_to` with the `libm-math` backend", distance),
+    ("Call `Point2D::distance_to` with the default features or the `libm-math` backend", distance),
     ("Call `i32::from_number` with a negative fraction and the `fixed-point` backend", from_number),
     ("Call `ChartAnimator::value_at` with a progress above 100", animator_overshoot),
+    ("Read `TimeBasedProgress` percentages (`animations`)", time_progress),
+    ("Call `AnimationFrameRenderer::update` (`animations`)", frame_rate),
     ("Set a series label over 32 bytes with `set_label` or `with_label`", long_series_label),
     ("Call `StackedData::add_layer` with a label over 32 bytes", long_layer_label),
     ("Set a chart title over 64 bytes with `with_title`", long_title),
@@ -1359,6 +1996,10 @@ const ROWS: [(&str, fn()); 62] = [
     ("Call `ChartLayout::with_margins` after `with_title`, `with_legend`, `with_x_axis`, `with_y_axis` or another `with_margins`", margins_after_reservation),
     ("Pass `draw` of a line, bar, scatter or curve chart a config with other margins than those set in the chart", passed_margins),
     ("Draw a line, bar, scatter or curve chart whose margins leave no plot area", no_plot_area),
+    ("Draw a `LineChart` or `CurveChart` with an axis and data outside the range of that axis", cut_at_plot_area),
+    ("Draw a `LineChart` with axis labels, markers or a wide line that reach over the edge of its viewport", cut_at_viewport),
+    ("Draw a `LineChart`, `CurveChart` or `AnimatedStackedLineChart` with a single point and no markers", single_point),
+    ("Draw a `LineChart` with `anti_alias(..)` and also `smooth(true)` or `fill_area(..)`", anti_aliased_line),
     ("Draw a `LineChart` with the `fixed-point` or `integer-math` backend and values that the backend cannot hold", backend_values),
     ("Draw a `CurveChart` that has an axis or a grid, with two or more points", curve_with_axis),
     ("Draw a `CurveChart` with the default `CubicSpline`", spline_shape),
@@ -1374,14 +2015,36 @@ const ROWS: [(&str, fn()); 62] = [
     ("Draw a stacked chart with a background in the config passed to `draw`", stacked_background),
     ("Draw a stacked chart with negative, NaN or infinite values", stacked_scale),
     ("Draw an `AnimatedStackedLineChart`", stacked_fill),
+    ("Draw a `LinearAxis` with a range such as 0..1, -45..45 or 13..97, or with values above 2^31", axis_ticks),
+    ("Draw a `LinearAxis` with minor ticks on `i32` values, or with values above about 16 million", exact_ticks),
+    ("Call `AxisValue::format` on an `f32`", format_value),
+    ("Call `f32::nice_step` of `AxisValue` with a value below 1 or above 1e10", nice_step),
+    ("Set a label colour in `AxisStyle`", label_color),
+    ("Call `get_ticks` of a logarithmic scale", log_ticks),
+    ("Call `LogTickGenerator::generate_ticks` with more powers in the range than `max_ticks`", log_tick_generator),
+    ("Call `format_value` of a `LinearScale`, or of a base-10 `LogarithmicScale` just below 1", scale_labels),
+    ("Set `ScaleConfig::include_zero` for a `LinearScale`", include_zero),
+    ("Draw a grid along the ticks of an axis, with `GridSystem::draw_with_axes` or a `TickBasedGrid`", grid_at_ticks),
+    ("Set a style or the visibility of a grid with `GridBuilder::style`, `minimal`, `major_grid` or `visibility`, or with `TickBasedGridBuilder::visible(false)`", grid_settings),
     ("Draw a grid made with `GridBuilder::dashed()`", dashed_grid),
     ("Draw a legend with `professional_style()`, or with a text colour or background border of your own", legend_style),
+    ("Draw a legend with `professional_style()`, `compact_style()`, `minimal_style()` or spacing of your own", legend_spacing),
+    ("Draw a legend into a viewport smaller than `calculate_size`", legend_overflow),
     ("Draw a legend with line markers, line patterns, borders or a `SymbolShape` other than `Circle`", legend_symbols),
     ("Call `calculate_size` of a vertical `DefaultLegend`, or of a `DefaultLegend` or `StandardLegend` with non-ASCII labels", legend_size),
+    ("Call `calculate_size` of a `CompactLegend` or `CustomLegend`", compact_legend_size),
     ("Call `remove_entry` on a `CompactLegend` or `CustomLegend`", legend_order),
     ("Call `ColorUtils::from_hex` with a sign in the digits, such as `\"#+1+2+3\"`", signed_hex),
     ("Call `ColorUtils::contrasting_color`", contrasting_color),
     ("Call `ColorInterpolation::gradient` with three or more colours, or with more than 256 steps", gradient_end),
+    ("Use a built-in `Theme` other than `dark` and `cyberpunk`", themes),
+    ("Call `ChartRenderer::draw_grid`", grid_inside_area),
+    ("Draw with a `Dashed`, `Dotted` or `DashDot` line style through `ChartRenderer`", dashed_lines),
+    ("Fill a rectangle, circle, triangle or diamond with a gradient or pattern through `ChartRenderer` or `PrimitiveRenderer`", shape_fills),
+    ("Draw a diagonal or radial gradient with `draw_linear_gradient_rect_rgb565` or `draw_radial_gradient_rect_rgb565`", gradient_edges),
+    ("Draw a diamond or triangle with a stroke through `PrimitiveRenderer`", shape_outlines),
+    ("Call `ClippingRenderer::clip_line`", clipped_line),
+    ("Call `TextRenderer::text_size` or `draw_centered_text` with non-ASCII text or line breaks", text_size),
 ];
 
 #[test]
