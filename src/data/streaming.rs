@@ -345,7 +345,9 @@ impl<const N: usize> UnifiedStreamingBuffer<N> {
     pub fn update_config(&mut self, config: StreamingConfig) {
         let auto_scale_changed = self.config.auto_scale != config.auto_scale;
         self.config = config;
+        // The caller's cache flags may describe another buffer's window.
         self.config.bounds_exact = false;
+        self.config.x_sorted = false;
         // With `auto_scale` unchanged the bounds stay as they are.
         if auto_scale_changed {
             self.bounds = None;
