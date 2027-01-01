@@ -5,6 +5,8 @@
 //! - TFT: DMA-friendly operations, RGB565 optimizations
 //! - E-Paper: Batch updates, partial refresh minimization
 
+use crate::chart::axis_line::drawable_rect;
+use crate::render::base::ClippingRenderer;
 use embedded_graphics::{
     pixelcolor::{BinaryColor, PixelColor, Rgb565},
     prelude::*,
@@ -56,6 +58,31 @@ pub trait OptimizedRenderer<C: PixelColor> {
 // in batch mode as well as outside it. `begin_batch`/`end_batch` never hold
 // pixels back, so no pixel can be lost; no buffer (and no alloc) is needed.
 // A real driver that wants deferred transfers can flush in `end_batch`.
+
+/// Whether embedded-graphics can walk this line without leaving `i32`.
+///
+/// It steps up to about `width` pixels past the end points, turns the line by
+/// 90 degrees around its start, and squares a value of up to
+/// `2 * width * length + 2 * major`.
+fn fits_embedded_graphics(start: Point, end: Point, width: u32) -> bool {
+    const MIN: i64 = i32::MIN as i64;
+    const MAX: i64 = i32::MAX as i64;
+    const ROOT: i64 = 46_340; // the largest value whose square fits `i32`
+
+    let (x, y) = (i64::from(start.x), i64::from(start.y));
+    let (dx, dy) = (i64::from(end.x) - x, i64::from(end.y) - y);
+    let width = i64::from(width);
+    let inside = MIN + width + 2..=MAX - width - 2;
+    let room = ROOT - 2 * dx.abs().max(dy.abs());
+
+    [start.x, start.y, end.x, end.y]
+        .iter()
+        .all(|&v| inside.contains(&i64::from(v)))
+        && (MIN..=MAX).contains(&(x + dy))
+        && (MIN..=MAX).contains(&(y - dx))
+        && room >= 0
+        && (dx * dx + dy * dy).saturating_mul((4 * width).saturating_mul(width)) <= room * room
+}
 
 /// OLED-optimized renderer for monochrome displays
 ///
@@ -192,12 +219,18 @@ where
         if let Some(region) = &mut self.update_region {
             let min_x = region.top_left.x.min(point.x);
             let min_y = region.top_left.y.min(point.y);
-            let max_x = (region.top_left.x + region.size.width as i32 - 1).max(point.x);
-            let max_y = (region.top_left.y + region.size.height as i32 - 1).max(point.y);
+            // From the first to the last `i32` is one pixel more than `u32` holds
+            let side = |min: i32, start: i32, len: u32, at: i32| {
+                let last = (i64::from(start) + i64::from(len) - 1).max(i64::from(at));
+                (last - i64::from(min) + 1).min(i64::from(u32::MAX)) as u32
+            };
 
             *region = Rectangle::new(
                 Point::new(min_x, min_y),
-                Size::new((max_x - min_x + 1) as u32, (max_y - min_y + 1) as u32),
+                Size::new(
+                    side(min_x, region.top_left.x, region.size.width, point.x),
+                    side(min_y, region.top_left.y, region.size.height, point.y),
+                ),
             );
         } else {
             self.update_region = Some(Rectangle::new(point, Size::new(1, 1)));
@@ -224,6 +257,25 @@ where
             self.expand_update_region(start);
             self.expand_update_region(end);
         }
+        let (mut start, mut end) = (start, end);
+        if !fits_embedded_graphics(start, end, width) {
+            // Only what is within the stroke width of the display can be seen
+            let bounds = self.display.bounding_box();
+            let margin = width.min(i32::MAX as u32);
+            let near = Rectangle::new(
+                Point::new(
+                    bounds.top_left.x.saturating_sub_unsigned(margin),
+                    bounds.top_left.y.saturating_sub_unsigned(margin),
+                ),
+                bounds
+                    .size
+                    .saturating_add(Size::new_equal(margin.saturating_mul(2))),
+            );
+            match ClippingRenderer::clip_line(start, end, near) {
+                Some(visible) => (start, end) = visible,
+                None => return Ok(()),
+            }
+        }
         let _ = Line::new(start, end)
             .into_styled(PrimitiveStyle::with_stroke(color, width))
             .draw(&mut self.display);
@@ -235,6 +287,9 @@ where
         rect: Rectangle,
         color: BinaryColor,
     ) -> Result<(), core::convert::Infallible> {
+        let Some(rect) = drawable_rect(rect, self.display.bounding_box()) else {
+            return Ok(());
+        };
         if self.batch_active && rect.size.width > 0 && rect.size.height > 0 {
             self.expand_update_region(rect.top_left);
             self.expand_update_region(Point::new(
@@ -357,6 +412,49 @@ mod tests {
         assert_eq!(region.top_left, Point::new(10, 10));
         assert_eq!(region.size, Size::new(41, 41));
 
+        renderer.end_batch();
+    }
+
+    #[test]
+    fn test_epaper_update_region_at_the_i32_limits() {
+        const MIN: Point = Point::new_equal(i32::MIN);
+        const MAX: Point = Point::new_equal(i32::MAX);
+        let mut renderer = EPaperRenderer::new(MockDisplay::<BinaryColor>::new());
+        let widest = Some(Rectangle::new(MIN, Size::new_equal(u32::MAX)));
+
+        renderer.begin_batch();
+        renderer.expand_update_region(MIN);
+        renderer.expand_update_region(MAX - Point::new_equal(1));
+        assert_eq!(renderer.update_region, widest);
+        renderer.expand_update_region(MAX);
+        assert_eq!(renderer.update_region, widest);
+        renderer.expand_update_region(Point::zero());
+        assert_eq!(renderer.update_region, widest);
+
+        // The other way round
+        renderer.begin_batch();
+        renderer.expand_update_region(MAX);
+        renderer.expand_update_region(MIN);
+        assert_eq!(renderer.update_region, widest);
+        renderer.end_batch();
+    }
+
+    #[test]
+    fn test_epaper_update_region_leaves_out_unseen_rectangles_past_i32() {
+        let mut display = MockDisplay::<BinaryColor>::new();
+        display.set_allow_out_of_bounds_drawing(true);
+        let mut renderer = EPaperRenderer::new(display);
+        let first = Rectangle::new(Point::new_equal(i32::MIN), Size::new_equal(10));
+        let past = Rectangle::new(Point::new_equal(i32::MAX - 1), Size::new_equal(10));
+
+        renderer.begin_batch();
+        renderer
+            .draw_filled_rect_optimized(first, BinaryColor::On)
+            .unwrap();
+        renderer
+            .draw_filled_rect_optimized(past, BinaryColor::On)
+            .unwrap();
+        assert_eq!(renderer.update_region, Some(first));
         renderer.end_batch();
     }
 }
