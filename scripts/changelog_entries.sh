@@ -44,6 +44,11 @@
 #
 # The messages of merge commits are not read.
 #
+# A revert is a line "This reverts commit ID" of git, with the full id, or a
+# whole line "Reverts FROM..TO", which may end in a note in parentheses and a
+# full stop. FROM and TO are ids of 7 digits or more, and the reverted commits
+# are those of `git log FROM..TO`.
+#
 # Entries go to stdout as Markdown: the breaking ones first, then the others by
 # the commit type of the subject, the oldest first. The comment above each entry
 # names its commits; --no-ids leaves the comments out. A bullet is printed once,
@@ -55,7 +60,8 @@
 # stderr gets warnings (a marker without a bullet or one that is not read, a
 # line right below an entry that is left out as a trailer, a breaking commit
 # without a breaking entry, a reverted commit whose entry is still listed,
-# swapped range ends) and the commits that changed
+# a reverted range that cannot be resolved or holds no commit, swapped range
+# ends) and the commits that changed
 # docs/CHANGELOG.md themselves, whose lines are already in the file. A breaking
 # commit among these that has no breaking entry gets no warning; the list marks
 # it as "(breaking commit)" instead. Warnings do not change the exit status: 0,
@@ -327,8 +333,33 @@ breaking_list="$work/breaking" awk -v ids="$ids" '
     store_bullet(start, last, breaking)
   }
 
+  function reverted(target) {
+    if (target in listed)
+      warn("reverts commit " listed[target] ", whose entry is still listed")
+  }
+
+  # Reverts every commit of "range", which is FROM..TO in commit ids only, so it
+  # is safe to pass to the shell.
+  function reverted_range(range,    command, text, i, n, targets, resolved) {
+    command = "git rev-list --reverse --topo-order " range " -- 2> /dev/null && echo end"
+    while ((command | getline text) > 0) {
+      if (text == "end")
+        resolved = 1
+      else
+        targets[++n] = text
+    }
+    close(command)
+    if (!resolved)
+      warn("reverts the range " range ", which cannot be resolved")
+    else if (!n)
+      warn("reverts the range " range ", which holds no commit")
+    else
+      for (i = 1; i <= n; i++)
+        reverted(targets[i])
+  }
+
   # Reads the message of one commit.
-  function finish(    i, open, first, breaking, bang, footer_seen, target) {
+  function finish(    i, open, first, breaking, bang, footer_seen, target, dots) {
     # A merge commit has no lines.
     if (id == "" || !lines)
       return
@@ -363,8 +394,18 @@ breaking_list="$work/breaking" awk -v ids="$ids" '
         target = line[i]
         sub(/^This reverts commit /, "", target)
         sub(/[^0-9a-f].*/, "", target)
-        if (target in listed)
-          warn("reverts commit " listed[target] ", whose entry is still listed")
+        reverted(target)
+      }
+      # The whole line, so that a sentence with the word is not one.
+      if (!(i in fenced) && line[i] ~ /^Reverts [0-9a-f]+\.\.[0-9a-f]+( \([^()]*\))?\.?$/) {
+        target = line[i]
+        sub(/^Reverts /, "", target)
+        sub(/ .*/, "", target)
+        sub(/\.$/, "", target)
+        # Shorter runs of hex digits can be words, as in "added..faded".
+        dots = index(target, "..")
+        if (dots > 7 && length(target) - dots - 1 >= 7)
+          reverted_range(target)
       }
       if (!(i in fenced) && line[i] ~ /^BREAKING[ -]CHANGE(:|$)/)
         footer_seen = 1
