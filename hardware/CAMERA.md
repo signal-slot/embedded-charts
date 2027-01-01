@@ -7,6 +7,14 @@ see can be checked too. The reference renderer and the compare tool live under
 [camera-check/](camera-check/). Real stills are in
 [camera-check/fixtures/](camera-check/fixtures/).
 
+The commands on this page put their scratch files in `$TMPDIR`, which a normal
+shell does not set. Run this once in every shell you use, before the first
+command (a `TMPDIR` that is already set is kept):
+
+```sh
+export TMPDIR="${TMPDIR:-$HOME/camcheck}"; mkdir -p "$TMPDIR"
+```
+
 ## Device
 
 - **tailvision-02** is a LicheeRV Nano W (Sophgo SG2002, riscv64, BusyBox
@@ -44,14 +52,13 @@ camera check uses it.
    # fixed exposure: the panel's colours survive (see "Observed image")
    ssh root@tailvision-02 -- \
      'cvi-still --output - --quality 85 --shutter 8000 --gain 1.0 --awbgains 2.43,1.71' \
-     > "${TMPDIR:-/tmp}/still.jpg"
+     > "$TMPDIR/still.jpg"
 
    # automatic exposure, focus and white balance (the panel blows out)
    ssh root@tailvision-02 -- 'cvi-still --output - --quality 90' \
-     > "${TMPDIR:-/tmp}/still-auto.jpg"
+     > "$TMPDIR/still-auto.jpg"
    ```
 
-   - `${TMPDIR:-/tmp}` is `$TMPDIR`, or `/tmp` where it is not set.
    - Add `2>/dev/null` inside the quotes to drop the ISP log on stderr.
    - `--metadata FILE` writes the exposure the frame was taken with as JSON:
      ExposureTime, AnalogueGain, ColourGains, ColourTemperature, LensPosition,
@@ -221,12 +228,12 @@ together (see [camera-check/combined-ref](camera-check/combined-ref/README.md)).
    the board, so keep one session open (see
    [camera-check/README.md](camera-check/README.md)).
 3. Take a fixed-exposure still as in "Access" (it saves
-   `${TMPDIR:-/tmp}/still.jpg`), with the whole panel and a margin around it
+   `$TMPDIR/still.jpg`), with the whole panel and a margin around it
    in the picture, and no reflection on a panel corner. Check that it is sharp.
 4. Make the reference, from the repository root:
 
    ```sh
-   refs="${TMPDIR:-/tmp}/refs"
+   refs="$TMPDIR/refs"
    (cd hardware/camera-check/render && cargo run --release --locked -- --out "$refs")
    (cd hardware/camera-check/combined-ref && cargo run --release --locked -- --in "$refs" --out "$refs/combined.png")
    ```
@@ -241,10 +248,10 @@ together (see [camera-check/combined-ref](camera-check/combined-ref/README.md)).
 
    ```sh
    (cd hardware/camera-check/calibrate &&
-     cargo run --release --locked -- --capture "${TMPDIR:-/tmp}/still.jpg" \
-       --reference "${TMPDIR:-/tmp}/refs/combined.png" \
+     cargo run --release --locked -- --capture "$TMPDIR/still.jpg" \
+       --reference "$TMPDIR/refs/combined.png" \
        --corners x0,y0,x1,y1,x2,y2,x3,y3 --ignore 0,0,320,16 \
-       --save-warped "${TMPDIR:-/tmp}/warped.png")
+       --save-warped "$TMPDIR/warped.png")
    ```
 
 7. Read standard error, then look at **all four edges** of `warped.png` next to
@@ -265,11 +272,11 @@ together (see [camera-check/combined-ref](camera-check/combined-ref/README.md)).
    ```sh
    cargo build --release --locked --manifest-path hardware/camera-check/compare/Cargo.toml
    hardware/camera-check/compare/target/release/camera-compare \
-     --capture "${TMPDIR:-/tmp}/still.jpg" \
-     --reference "${TMPDIR:-/tmp}/refs/combined.png" \
+     --capture "$TMPDIR/still.jpg" \
+     --reference "$TMPDIR/refs/combined.png" \
      --corners x0,y0,x1,y1,x2,y2,x3,y3 --ignore 0,0,320,16 \
-     --save-warped "${TMPDIR:-/tmp}/warped.png" \
-     --save-diff "${TMPDIR:-/tmp}/diff.png"
+     --save-warped "$TMPDIR/warped.png" \
+     --save-diff "$TMPDIR/diff.png"
    ```
 
    (With `CARGO_TARGET_DIR` set, the program is in its `release/` directory
@@ -366,7 +373,7 @@ set:
   cargo build --release --locked --manifest-path calibrate/Cargo.toml
   calibrate=$PWD/calibrate/target/release/camera-calibrate
   compare=$PWD/compare/target/release/camera-compare
-  d="${TMPDIR:-/tmp}/refit-2026-12-22"
+  d="$TMPDIR/refit-2026-12-22"
   mkdir -p "$d/refs-old"
   cp fixtures/tailvision-02-2026-12-22.jpg "$d/still1.jpg"
   cp fixtures/tailvision-02-2026-12-22-b.jpg "$d/still2.jpg"
@@ -428,19 +435,20 @@ layout 0.70-0.76 with the old defaults). Details in
 [camera-check/compare/README.md](camera-check/compare/README.md).
 
 Commands, from the repository root (still taken 2026-12-13 16:39 UTC with the
-"Access" command into `${TMPDIR:-/tmp}/cam/still.jpg`):
+"Access" command into `$TMPDIR/cam/still.jpg`):
 
 ```sh
+mkdir -p "$TMPDIR/cam"   # put the still here before the compares
 (cd hardware/camera-check/render &&
-  cargo run --release --locked -- --out "${TMPDIR:-/tmp}/refs")
+  cargo run --release --locked -- --out "$TMPDIR/refs")
 (
   cd hardware/camera-check/compare || exit
   for r in boot line bar pie; do
-    cargo run --release --locked -q -- --capture "${TMPDIR:-/tmp}/cam/still.jpg" \
-      --reference "${TMPDIR:-/tmp}/refs/$r.png" \
+    cargo run --release --locked -q -- --capture "$TMPDIR/cam/still.jpg" \
+      --reference "$TMPDIR/refs/$r.png" \
       --calibration ../fixtures/tailvision-02.toml --ignore 0,0,320,16
   done
-  cargo run --release --locked -q -- --capture "${TMPDIR:-/tmp}/cam/still.jpg" \
+  cargo run --release --locked -q -- --capture "$TMPDIR/cam/still.jpg" \
     --reference ../fixtures/old-frame-0fa795b.png \
     --calibration ../fixtures/tailvision-02.toml --ignore 0,0,320,16
 )
