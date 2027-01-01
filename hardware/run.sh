@@ -66,12 +66,16 @@ Run mode (<board> <command...>):
   the firmware between or during the commands gives a message and a non-zero exit.
   Progress and errors go to stderr, so `run.sh <board> std > board.log` keeps
   only the protocol lines.
+  probe-rs halts the MCXA153 itself on a hard fault or a core reset, so the
+  firmware's HARDFAULT line is not printed; it also notices a locked up core.
+  It then exits, and so does this script (exit 2), showing probe-rs's message
+  and stack trace.
 
 Firmware commands (one line each):
   list
   std [reps=<n>]
   run kind=<line|bar|pie> [n=<n>] [radius=<r>] [reps=<n>]
-  help
+  help                 (the FRDM adds a "help|..." line for its switch commands)
 
 Check mode (check <board> <logfile> [<reference-file>]):
   Compares every RUN line of <logfile> that carries the chart-bench fields
@@ -186,7 +190,8 @@ clean() {
         for (i = 1; i <= n; i++) {
             s = part[i]
             if (match(s, /(^|[ >])(READY|SCENARIO|RUN|INFO|ERR|END|PANIC|HARDFAULT)( |$)/) ||
-                match(s, /(^|> )(OK|SCN|OPT)( |$)/)) {
+                match(s, /(^|> )(OK|SCN|OPT)( |$)/) ||
+                match(s, /(^|> )help\|/)) {
                 s = substr(s, RSTART)
                 sub(/^(> |[ >])/, "", s)
                 sub(/[ \t]+$/, "", s)
@@ -537,6 +542,32 @@ die_on_fault() {
     die "$what: $line"
 }
 
+# probe-rs catches a hard fault or a core reset itself and notices a lockup: it
+# says so, prints a stack trace and exits, and the firmware's HARDFAULT line is
+# never printed. Dies if it did, after the protocol lines from line $1 on.
+check_probe_stopped() {
+    local from=$1 out line what _
+    local stop='Firmware exited unexpectedly: |Run loop exited due to a locked up core'
+    LC_ALL=C grep -qaE "$stop" "$work/raw" || return 0
+    # Let the stack trace finish.
+    for _ in $(seq 600); do
+        session_alive || break
+        sleep 0.1
+    done
+    out=$(LC_ALL=C tr -d '\r\000' <"$work/raw" | LC_ALL=C sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' |
+        LC_ALL=C sed -nE "/$stop/,\$p")
+    line=$(LC_ALL=C grep -m 1 -oE "(Error: )?($stop).*" <<<"$out")
+    case $line in
+    *'locked up'*) what="the core locked up" ;;
+    *) what="probe-rs halted the firmware (hard fault, reset or breakpoint)" ;;
+    esac
+    clean <"$work/raw" >"$work/clean"
+    sed -n "$from,\$p" "$work/clean"
+    printf '%s\n' "$line"
+    printf '%s\n' "$out" >&2
+    die "$what: $line"
+}
+
 # Dies if a fault line followed the last END: no command waits for it any more.
 check_after_end() {
     [ -n "$last_end" ] || return 0
@@ -544,6 +575,7 @@ check_after_end() {
     clean <"$work/raw" >"$work/clean"
     fault=$(fault_line "$last_end")
     [ -z "$fault" ] || die_on_fault "$((last_end + 1))" "$fault"
+    check_probe_stopped "$((last_end + 1))"
 }
 
 # Waits until the clean output has a READY line; returns 1 on timeout.
@@ -555,7 +587,11 @@ wait_ready() {
         local fault
         fault=$(fault_line 0)
         [ -z "$fault" ] || die_on_fault "$fault" "$fault"
-        session_alive || { show_raw_tail; die "the session ended before READY"; }
+        session_alive || {
+            check_probe_stopped 1
+            show_raw_tail
+            die "the session ended before READY"
+        }
         [ $((SECONDS - start)) -lt "$limit" ] || return 1
         sleep 0.2
     done
@@ -655,6 +691,7 @@ run_command() {
             return 0
         fi
         if ! session_alive; then
+            check_probe_stopped "$((before + 1))"
             sed -n "$((before + 1)),\$p" "$work/clean"
             show_raw_tail
             die "the session ended before END"

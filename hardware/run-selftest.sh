@@ -719,6 +719,8 @@ echo "$$" >"$FAKE_DIR/fw.pid"
 [ "${FW_MODE:-}" = gone ] && exit 1
 stty raw -echo
 printf '%b' "${FW_BOOT:-READY board=frdm-mcxa153 backend=micromath\n}"
+# dead: exits right after the boot output.
+[ "${FW_MODE:-}" = dead ] && exit 1
 line=
 while IFS= read -r -n1 -d '' c; do
     case $c in
@@ -730,6 +732,7 @@ while IFS= read -r -n1 -d '' c; do
     case ${FW_MODE:-} in
     die) exit 1 ;;
     hang) ;;
+    stop) printf '%b' "$FW_REPLY" && sleep 1 && printf '%b' "$FW_TRACE" && exit 1 ;;
     *) printf '%b' "${FW_REPLY:-SCENARIO name=line32\nEND\n}" ;;
     esac
 done
@@ -774,6 +777,41 @@ EOF
             fi
         done
     done
+    # probe-rs 0.32.0 catches a hard fault or a reset itself, and notices a
+    # lockup: it prints this, not the firmware's HARDFAULT line, and exits.
+    caught='Firmware exited unexpectedly: Exception'
+    locked='Error: Run loop exited due to a locked up core'
+    trace='Core 0\n    Frame 0: HardFault @ 0x00000400\nError: Exception\n'
+    stopped() {
+        local name=$1
+        shift
+        fwrun "$name" 2 "$@" FW_TRACE="$trace"
+    }
+    traced() {
+        if grep -q 'Frame 0: HardFault @ 0x00000400' "$tmp/fw.err"; then
+            pass "$1: the whole stack trace is shown"
+        else
+            fail "$1: no stack trace"
+        fi
+    }
+    stopped "run: a fault caught by probe-rs before END" "$ready\nINFO working\n$caught" \
+        "probe-rs halted the firmware (hard fault, reset or breakpoint): $caught" list \
+        FW_MODE=stop FW_REPLY="INFO working\n$caught\n"
+    traced "run: caught before END"
+    stopped "run: a fault caught by probe-rs after the last END" "$ready\n$reply\n$caught" \
+        "probe-rs halted the firmware" list FW_MODE=stop FW_REPLY="$reply\n$caught\n"
+    traced "run: caught after END"
+    stopped "run: a locked up core" "$ready\n$locked" "the core locked up" list \
+        FW_MODE=stop FW_REPLY="$locked\n"
+    stopped "run: a fault caught by probe-rs before READY" "$caught" \
+        "probe-rs halted the firmware" list FW_MODE=dead FW_BOOT="Terminal> $caught\n$trace"
+
+    # The FRDM's switch protocol answers help with a line of its own.
+    usage_line='help|list|scn <name>|opt <name> <off|on>|run <1..1000>'
+    fwrun "run: the switch protocol's help line is printed" 0 \
+        "$ready\n$usage_line\nINFO commands\nEND" '' help \
+        FW_REPLY="Terminal> help\nTerminal> $usage_line\nINFO commands\nEND\n"
+
     # A fault that shows up only when the session is told to stop.
     cat >"$tmp/late-script" <<'EOF'
 #!/usr/bin/env bash
