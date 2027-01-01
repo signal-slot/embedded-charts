@@ -348,10 +348,14 @@ pub enum MarkerShape {
 /// [`CurveChart`](crate::chart::CurveChart) draws through it too, with its
 /// own style but the axes and grid of its base chart, so neither is copied.
 ///
-/// The drawing helpers take the references they need, not `&self`: the
-/// address of a view passed to a function that is not inlined makes the whole
-/// chart escape, and then the compiler can no longer see that a chart has no
-/// axes, grid or smoothing and links their code into every firmware.
+/// Drawing code must not keep a pointer into the chart: neither in a closure or
+/// an iterator, nor by passing the address of a view or of anything else that
+/// holds one to a function that is not inlined. Such a pointer makes the whole
+/// chart escape, and after any opaque work, such as reading a sensor, the
+/// compiler can no longer see that a chart has no axes, grid or smoothing and
+/// links their code into every firmware. Copy the values out first, as
+/// [`Mapping`] does, and let closures borrow the copy: owning it costs stack. A
+/// plain `&LineChartStyle` argument is fine as long as the helper only reads it.
 pub(super) struct LineView<'a, C: PixelColor> {
     /// The chart whose axes and grid are drawn.
     pub(super) chart: &'a LineChart<C>,
@@ -1222,7 +1226,7 @@ where
     /// Errors: fewer than two points.
     #[inline(always)]
     fn smoothed_curve<'p>(
-        style: &LineChartStyle<C>,
+        smooth_subdivisions: u32,
         run: &'p [crate::data::point::Point2D],
     ) -> ChartResult<crate::math::interpolation::InterpolationIter<'p>> {
         use crate::math::interpolation::{
@@ -1232,7 +1236,7 @@ where
         let interpolation_config = InterpolationConfig {
             interpolation_type: InterpolationType::CatmullRom,
             subdivisions: if run.len() > 2 {
-                style.smooth_subdivisions
+                smooth_subdivisions
             } else {
                 1
             },
@@ -1271,7 +1275,7 @@ where
         if style.fill_area {
             if let Some(fill_color) = style.fill_color {
                 for run in finite_runs(data).filter(|run| run.len() > 1) {
-                    let curve = Self::smoothed_curve(style, run)?;
+                    let curve = Self::smoothed_curve(style.smooth_subdivisions, run)?;
                     Self::draw_area_fill(
                         || mapping.fill_edge(curve.clone()),
                         fill_color,
@@ -1283,7 +1287,7 @@ where
         }
         if draw_line {
             for run in finite_runs(data).filter(|run| run.len() > 1) {
-                let curve = Self::smoothed_curve(style, run)?;
+                let curve = Self::smoothed_curve(style.smooth_subdivisions, run)?;
                 Self::draw_polyline(style, curve, mapping, target)?;
             }
         }
@@ -1313,7 +1317,12 @@ where
         // `draw` refuses more points, for all runs together, than this holds.
         let mut screen = heapless::Vec::<(f32, f32), 256>::new();
         if let Some(fill_color) = Self::fill_color(style) {
-            let curve = |run| Self::smoothed_curve(style, run).ok().into_iter().flatten();
+            // Not `style`: a closure must not hold a pointer into the chart.
+            let subdivisions = style.smooth_subdivisions;
+            let curve = |run| {
+                let curve = Self::smoothed_curve(subdivisions, run);
+                curve.ok().into_iter().flatten()
+            };
             return Self::draw_aa_over_fill(
                 style,
                 data,
@@ -1327,7 +1336,7 @@ where
         }
         let row = crate::render::aa::RowCoverage::new();
         for run in finite_runs(data).filter(|run| run.len() > 1) {
-            let curve = Self::smoothed_curve(style, run)?;
+            let curve = Self::smoothed_curve(style.smooth_subdivisions, run)?;
             let mut line = mapping.cut_line(curve);
             Self::draw_aa_pieces(style, &mut line, &mut screen, mapping, aa, &row, target)?;
         }
