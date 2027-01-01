@@ -1515,7 +1515,7 @@ The `no_std` chart features were also built for this target with rustc
 `nostd-feature-sweep` reported that every feature builds alone
 and that `--all-features` builds on 1.88.0 at commit 65b0cd4.
 
-## Instructions per frame (2026-12-30)
+## Instructions per frame (2027-01-01)
 
 Cortex-M instructions for one draw into a 128x64 `BinaryColor` target that
 only counts calls. **All counts are emulated on QEMU; none is a time on a
@@ -1535,41 +1535,51 @@ once per 50 instructions, and two draws of a scene agree within 100. Rustc
 [tests/instr-count/README.md](../tests/instr-count/README.md); the error bar
 scene draws the bars without a line chart.
 
-"Before" is the library at `4f19db0`, taken from that README and not
-re-measured here. "Now" was measured at `edd88b9`.
+The figures are copied from that README and were not measured again for this
+document. "Before" is the library at `4f19db0`; "now" is the library at
+`d4ef7525`. Fills are `fill_solid` plus `fill_contiguous` calls, pixels are
+`draw_iter` pixels. Code merged after `d4ef7525` is not in these figures.
 
 Floating-point backend:
 
-| Chart | Scene | before (`4f19db0`) | now (`edd88b9`) | change |
-|---|---|---:|---:|---:|
-| gauge | `gauge` | 1,976,850 | 1,141,250 | -42 % |
-| gauge with 3 extra zones | `gauge3extra` | 2,998,450 | 2,147,850 | -28 % |
-| scatter | `scatter32` | 53,550 | 53,500 | -0.1 % |
-| stacked bars | `stackedbar3x6` | 13,450 | 13,450 | 0 % |
-| stacked lines | `stackedline3x16` | 698,800 | 698,800 | 0 % |
-| curve | `curve16` | 650,800 | 718,500 | +10 % |
-| heatmap | `heatmap8x4` | 17,050 | 13,850 | -19 % |
-| box plot | `boxplot5` | 17,050 | 16,100 | -6 % |
-| error bars | `errorbars8` | 28,600 | 23,500 | -18 % |
-| legend | `legend3` | 8,700 | 10,850 | +25 % |
-| line+axes+grid+legend | `lineaxesgridlegend` | 207,550 | 219,700 | +6 % |
-| 2x2 dashboard | `dashboard2x2` | 1,632,750 | 1,082,950 | -34 % |
+| Chart | Scene | before (`4f19db0`): instructions | fills | pixels | now (`d4ef7525`): instructions | fills | pixels | change in instructions |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| gauge | `gauge` | 1,976,850 | 71 | 0 | 1,153,950 | 71 | 0 | -42 % |
+| gauge with 3 extra zones | `gauge3extra` | 2,998,450 | 77 | 0 | 1,740,650 | 77 | 0 | -42 % |
+| scatter | `scatter32` | 53,550 | 96 | 0 | 68,100 | 96 | 0 | +27 % |
+| stacked bars | `stackedbar3x6` | 13,450 | 18 | 0 | 13,450 | 18 | 0 | 0 % |
+| stacked lines | `stackedline3x16` | 698,800 | 853 | 910 | 818,600 | 853 | 910 | +17 % |
+| curve | `curve16` | 650,800 | 0 | 349 | 740,850 | 0 | 349 | +14 % |
+| heatmap | `heatmap8x4` | 17,050 | 32 | 0 | 13,400 | 32 | 0 | -21 % |
+| box plot | `boxplot5` | 17,050 | 30 | 0 | 14,650 | 30 | 0 | -14 % |
+| error bars | `errorbars8` | 28,600 | 24 | 0 | 23,350 | 24 | 0 | -18 % |
+| legend | `legend3` | 8,700 | 3 | 41 | 4,650 | 19 | 0 | -47 % |
+| line+axes+grid+legend | `lineaxesgridlegend` | 207,550 | 22 | 613 | 186,900 | 142 | 364 | -10 % |
+| 2x2 dashboard | `dashboard2x2` | 1,632,750 | 141 | 66 | 1,113,300 | 141 | 66 | -32 % |
 
-Fixed-point and integer-math, at `edd88b9`:
+The `legend3` and `lineaxesgridlegend` rows changed calls because labels are
+now drawn as solid fills. The counting target makes a pixel cost almost
+nothing, so these counts do not show what that saves on a display.
 
-| Scene | floating-point | fixed-point | integer-math |
-|---|---:|---:|---:|
-| `gauge` | 1,141,250 | 981,550 | 1,549,700 |
-| `curve16` | 718,500 | 718,500 | 718,500 |
-| `heatmap8x4` | 13,850 | 13,850 | 13,850 |
+Every backend, at `d4ef7525`. The scenes not listed differ between backends by
+at most one tick (50 instructions).
 
-The curve and the heatmap compute in `f32` under every backend, so choosing a
-non-float backend saves nothing there.
+| Scene | floating-point | fixed-point | integer-math | cordic-math | libm-math |
+|---|---:|---:|---:|---:|---:|
+| `gauge` | 1,153,950 | 989,400 | 1,019,200 | 1,130,350 | 1,238,600 |
+| `gauge3extra` | 1,740,650 | 1,490,600 | 1,533,450 | 1,699,900 | 1,864,400 |
+| `dashboard2x2` | 1,113,300 | 946,750 | 972,600 | 1,099,050 | 1,192,000 |
+
+The integer-math gauge is cheaper than the floating-point one. The gauge's fill
+calls also differ: 71 / 77 (floating-point), 72 / 76 (fixed-point), 72 / 78
+(integer-math and libm-math) and 64 / 66 (cordic-math) for `gauge` /
+`gauge3extra`. The README also has the ARMv6-M counts.
 
 ### Commits behind the changes
 
-Each was measured by running the floating-point count on the commit and on its
-parent.
+This table is history: it explains changes up to `edd88b9`, not the "now"
+column above. Each commit was measured by running the floating-point count on
+it and on its parent.
 
 | Commit | What it does | Instructions, parent -> commit |
 |---|---|---|
@@ -1581,14 +1591,12 @@ parent.
 | 9f964bd | axis and legend text is drawn as solid fills | `legend3` 8,750 -> 10,850; `lineaxesgridlegend` 193,850 -> 197,150 |
 | 42378a3 | a fix: line and curve data is cut at the plot area of a fixed range | `curve16` 654,150 -> 718,500; `lineaxesgridlegend` 197,150 -> 219,700; `dashboard2x2` 1,075,250 -> 1,082,950 |
 
-The remaining differences from the `4f19db0` column are at most 3,350
-instructions per row and were not traced to commits.
-
-The higher legend count comes with 3 fill calls and 41 `draw_iter` pixels
-becoming 19 fill calls and none. The counting target makes a pixel cost almost
-nothing, so these counts do not show what that saves on a display. Since
-569b840 the arc end points are no longer computed again in every band, unlike
-what the gauge note under "Per-chart notes" says (up to 128 points are kept).
+The remaining differences between the `4f19db0` figures and those at `edd88b9`
+are at most 3,350 instructions per row and were not traced to commits. The
+changes between `edd88b9` and `d4ef7525` are not broken down here. The gauge
+has since come to keep up to 256 arc end points (`MAX_ARC_POINTS` in
+`src/chart/gauge.rs`) instead of computing them again in every band, unlike
+what the gauge note under "Per-chart notes" says.
 
 ### Dashboards and the cordic-math and libm-math backends (0538814)
 
@@ -1601,7 +1609,9 @@ instruction counts, not times.** They predate the gauge arc end point table
 (569b840) and the faster `PanelTarget` (b47a98d), so the gauge, dashboard and
 `PanelTarget` figures are higher than today's; later changes to the heatmap,
 curve, error bars, box plot and text are not in them either. The scenes and
-method differ from those above, so do not compare across the two.
+method differ from those above, so do not compare across the two. The current
+counts for every backend are in the table above; the gauge ratios between
+backends below no longer hold.
 
 2x2 dashboard (line, scatter, gauge, heatmap), `floating-point`. The gauge has
 radius 12 at 128x64 and 46 at 320x240.
@@ -1699,12 +1709,29 @@ These were found while measuring and are not changed by this plan.
   span fill (found by `diagnose-pie5-frame`). It has been re-pinned on
   main (10cfc9f) and the test passes at 6531b89. Any further pie change
   needs another re-pin; `pie.rs` belongs to #709.
-- **Direct fills in `LineChart` (needs `src/chart/line.rs`).** A patch draws
-  horizontal and vertical segments and area-fill columns with `fill_solid`, so
-  line and curve charts drawn direct in a dashboard panel send no axis-aligned
-  stroke through `draw_iter` (up to 7072 pixels a panel before), with identical
-  frames; it also moves pins in five test files. It was proven on b98f854;
-  `line.rs` has changed since, so re-run the proof and the pins.
+- **Stored patches, not applied.** Four findings wait because
+  `src/chart/line.rs` and `src/chart/stacked.rs` are held by other work. Each
+  directory has the patch, its figures and a check script. The savings are
+  those of its README, at the commit named there (emulated counts, not
+  measured again). "Applies" is `git apply --check` of the stored patch at
+  682e5e0.
+  - [Area fill of line charts](../tests/no-std-run/findings/area-fill-order/):
+    one pass over a filled line that runs backwards in x takes a closed
+    16-point curve from 9,451,750 to 1,098,450 instructions, with the same
+    pixels (`a6d866a`). Open; does not apply.
+  - [Merged fill runs of stacked lines](../tests/no-std-run/findings/stacked-fill-runs/):
+    merging rows into rectangles and dropping the per-row 64-bit division takes
+    `stackedline3x16` from 698,800 to 383,450 instructions and 853 to 472 fill
+    calls, and 256 points at 320x240 from 47,079,750 to 6,812,950 instructions
+    (`8499dac`). Open; applies.
+  - [Direct fill of line charts](../tests/no-std-run/findings/line-direct-fill/):
+    filling straight segments and area columns with `fill_solid` takes the 160
+    flat line and curve charts of its test, drawn into a dashboard panel, from
+    48,592 `draw_iter` pixels to none (`a065d00`). Open; does not apply.
+  - [Placing each line point once](../tests/no-std-run/findings/line-place-once/):
+    mapping each inner point to the screen once takes `curve16` from 733,850 to
+    668,650 and `lineaxesgridlegend` from 171,100 to 151,650 instructions
+    (`e4406be`). Open; applies.
 - **Grid builder (needs `src/grid/builder.rs`).** Moving the fields straight
   into `GridSystem`, with a separate path for `dashed()`, lowers `gridonly` by
   324 B and `partsall` by 320 B on rustc 1.101.0; not recommended, because it
