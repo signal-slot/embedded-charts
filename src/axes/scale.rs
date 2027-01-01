@@ -640,11 +640,13 @@ impl LogPowers {
     }
 
     /// `factor` times the power `exponent`, if that is inside the range.
+    /// `factor` must be below 32.
     ///
     /// A limit such as `E.powi(3)` can miss the power it stands for by a
     /// rounding error, which grows with the exponent. The limit is the tick
     /// then.
     fn tick(&self, exponent: i32, factor: u8) -> Option<f32> {
+        debug_assert!((1..32).contains(&factor));
         let mut power = Wide::ONE;
         let mut square = self.bases[usize::from(exponent < 0)];
         let mut rest = exponent.unsigned_abs();
@@ -658,8 +660,8 @@ impl LogPowers {
 
         let value = power
             .times(Wide {
-                exponent: -60,
-                mantissa: u64::from(factor) << 60,
+                exponent: -59,
+                mantissa: u64::from(factor) << 59,
             })
             .to_f32();
         let slack = ((exponent.unsigned_abs() + 1) as f32 * f32::EPSILON).min(1e-5);
@@ -670,8 +672,7 @@ impl LogPowers {
     /// At most `limit` powers, evenly spread: every power if they fit,
     /// otherwise those whose exponent is a multiple of 2, 3, ...
     pub(crate) fn thinned(&self, limit: usize) -> impl Iterator<Item = f32> + '_ {
-        // The exponents of a base close to 1 can be more than `i32::MAX` apart
-        let stride = self.last.abs_diff(self.first) / limit.clamp(1, 32) as u32 + 1;
+        let stride = self.stride(limit);
         let start = self.first + (-self.first).rem_euclid(stride as i32);
         let mut previous = 0.0;
         (start..=self.last)
@@ -679,6 +680,43 @@ impl LogPowers {
             .filter_map(|exponent| self.tick(exponent, 1))
             // Powers of a base close to 1 can round to the same `f32`
             .filter(move |&tick| core::mem::replace(&mut previous, tick) < tick)
+    }
+
+    /// Distance between the exponents of [`thinned`](Self::thinned): 1 if
+    /// at most `limit` powers are in the range.
+    fn stride(&self, limit: usize) -> u32 {
+        if self.first > self.last {
+            return 1; // No power at all, so none is left out
+        }
+        // The exponents of a base close to 1 can be more than `i32::MAX` apart
+        self.last.abs_diff(self.first) / limit.clamp(1, 32) as u32 + 1
+    }
+
+    /// The whole multiples of every power that are below the next power and
+    /// inside the range, in ascending order: 2, 3, ... 9, 20, 30, ... for
+    /// base 10. Also those of the power below the range.
+    ///
+    /// Nothing if [`thinned`](Self::thinned) leaves out powers for this
+    /// `limit`, for base 2 and for bases above 32.
+    pub(crate) fn multiples(&self, limit: usize) -> impl Iterator<Item = f32> + '_ {
+        let base = self.bases[0];
+        let wanted = self.stride(limit) == 1 && base <= Wide::THIRTY_TWO;
+        let exponents = Self::exponent_below(base, self.min)..=self.last;
+        // `take(0)` ends at once, however many exponents there are
+        let (count, highest) = if wanted {
+            // The whole part. A base such as `1000f32.powf(1.0 / 3.0)` can miss
+            // its whole number by a rounding error: its tenth multiple is the
+            // next power, not a tick beside it
+            let end = base.times(Wide::JUST_BELOW_ONE);
+            // Below 1, for a base close to 1, the shift is by all 64 bits
+            let whole = end.mantissa.checked_shr(-end.exponent as u32);
+            (usize::MAX, whole.unwrap_or(0) as u8)
+        } else {
+            (0, 0)
+        };
+        exponents.take(count).flat_map(move |exponent| {
+            (2..=highest).filter_map(move |factor| self.tick(exponent, factor))
+        })
     }
 
     /// Every power with its multiples from 2 to 9, for base 10. `None` if they
@@ -713,6 +751,15 @@ impl Wide {
     const ONE: Self = Self {
         exponent: -63,
         mantissa: 1 << 63,
+    };
+    const THIRTY_TWO: Self = Self {
+        exponent: -58,
+        mantissa: 1 << 63,
+    };
+    /// `1 - 1e-5`
+    const JUST_BELOW_ONE: Self = Self {
+        exponent: -64,
+        mantissa: u64::MAX - u64::MAX / 100_000,
     };
 
     /// `value` must be positive and finite.
@@ -986,6 +1033,23 @@ mod tests {
             let reciprocal = wide.reciprocal().to_f32();
             assert_eq!(reciprocal, (1.0 / exact) as f32, "1 / {a:e}");
         }
+    }
+
+    #[test]
+    fn multiples_end_below_the_base() {
+        let count = |base: f32| LogPowers::new(base, 1.0, 1.0).multiples(32).count();
+        // The multiples are outside of 1..1, but all of them are tried
+        for base in [1.000_001, 0.999_999, 1.5, 2.0, 31.5, 32.0, 33.0] {
+            assert_eq!(count(base), 0, "{base}");
+        }
+        let highest = |base: f32| {
+            let powers = LogPowers::new(base, 1.0, base);
+            powers.multiples(32).last()
+        };
+        for (base, last) in [(3.0, 2.0), (3.000_000_2, 2.0), (3.5, 3.0), (32.0, 31.0)] {
+            assert_eq!(highest(base), Some(last), "{base}");
+        }
+        assert_eq!(highest(32.000_004), None);
     }
 
     #[test]

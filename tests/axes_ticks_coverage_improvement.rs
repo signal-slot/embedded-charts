@@ -323,10 +323,9 @@ fn test_log_tick_generator_with_minor_ticks() {
     let generator = LogTickGenerator::new().with_minor_ticks();
     let ticks = generator.generate_ticks(1.0, 1000.0, 50);
 
-    // Currently LogTickGenerator doesn't implement minor ticks,
-    // but the method should at least not crash
-    assert!(!ticks.is_empty());
-    assert!(ticks.iter().all(|t| t.is_major));
+    // 1, 10, 100 and 1000, with eight minor ticks between two of them
+    assert_eq!(ticks.iter().filter(|t| t.is_major).count(), 4);
+    assert_eq!(ticks.iter().filter(|t| !t.is_major).count(), 24);
 }
 
 #[test]
