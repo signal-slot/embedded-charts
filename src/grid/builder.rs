@@ -524,21 +524,27 @@ pub mod presets {
             .build()
     }
 
-    /// Create a horizontal-only grid
+    /// Create a horizontal-only grid in the professional style
+    ///
+    /// The flag for vertical lines is off, so [`GridSystem::draw_with_axes`] draws
+    /// horizontal lines only, also when it is given both axes.
     pub fn horizontal_only_grid() -> GridSystem<Rgb565> {
         GridBuilder::new()
             .horizontal_linear(GridSpacing::Auto)
-            .visibility(GridVisibility::horizontal_only())
             .professional()
+            .visibility(GridVisibility::horizontal_only())
             .build()
     }
 
-    /// Create a vertical-only grid
+    /// Create a vertical-only grid in the professional style
+    ///
+    /// The flag for horizontal lines is off, so [`GridSystem::draw_with_axes`] draws
+    /// vertical lines only, also when it is given both axes.
     pub fn vertical_only_grid() -> GridSystem<Rgb565> {
         GridBuilder::new()
             .vertical_linear(GridSpacing::Auto)
-            .visibility(GridVisibility::vertical_only())
             .professional()
+            .visibility(GridVisibility::vertical_only())
             .build()
     }
 }
