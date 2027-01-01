@@ -690,7 +690,7 @@ where
             };
 
             // The last seam that covers the pixel wins, as when the seams
-            // were drawn one over the other in slice order.
+            // were drawn one over the other in slice order (but see `base`).
             if has_seams && d2 >= lo_sq && d2 <= hi_sq {
                 let mut hit = None;
                 // Offset y up, and `L`, for the integer pre-test.
@@ -721,7 +721,20 @@ where
                         let seam = Seam::new(slice, color_of(i), color_of(prev_visible(i)));
                         let coverage = seam.coverage(fx, fy, d, radius, inner);
                         if coverage > 0.0 {
-                            hit = Some(AaPixel::over(seam.prev, seam.color, coverage));
+                            // After a slice less than a quarter of a pixel
+                            // wide here, blend over what the earlier seams
+                            // left: that slice's own color would hide them
+                            // and fill a pixel it hardly covers.
+                            let before = &slices[prev_visible(i)];
+                            let thin = (before.end_angle - before.start_angle) * d < 0.25;
+                            let base = match hit {
+                                Some(AaPixel::Solid(color)) if thin => color,
+                                Some(AaPixel::Blend { bg, fg, coverage }) if thin => {
+                                    aa.mix(bg, fg, coverage)
+                                }
+                                _ => seam.prev,
+                            };
+                            hit = Some(AaPixel::over(base, seam.color, coverage));
                         }
                     }
                 }
@@ -917,7 +930,8 @@ fn close_wheel<C: Copy>(wedges: &mut [Wedge<C>]) -> i32 {
 }
 
 impl<C: Copy> Wedge<C> {
-    /// Build the wedge of `slice`; `None` if it covers nothing.
+    /// Build the wedge of `slice`; `None` if it covers nothing, or is too thin
+    /// for its rounded edge directions to differ.
     fn new(slice: &PieSlice, color: C) -> Option<Self> {
         use core::f32::consts::TAU;
         let sweep = slice.end_angle - slice.start_angle;
@@ -946,6 +960,13 @@ impl<C: Copy> Wedge<C> {
         let short = turn <= core::f32::consts::PI;
         let from = narrow(direction(start));
         let to = narrow(direction(end));
+        // Edges rounded onto each other, or past each other: the two
+        // half-planes would take in the pixels behind the centre. The
+        // neighbours, whose edges these are too, leave no gap here.
+        let (s, e) = (wide(from), wide(to));
+        if short && s.0 * e.0 + s.1 * e.1 > 0 && s.0 * e.1 - s.1 * e.0 <= 0 {
+            return None;
+        }
         Some(Self {
             start: from,
             end: to,
