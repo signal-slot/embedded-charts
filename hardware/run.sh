@@ -97,6 +97,8 @@ Check mode (check <board> <logfile> [<reference-file>]):
   An "ERROR" line and exit 1 also follow from a run that failed or was cut off,
   wherever it is in the log and even if it was repeated later:
     - a PANIC or HARDFAULT line
+    - a message of probe-rs that it stopped the firmware ("Firmware exited
+      unexpectedly: ..." or "... locked up core")
     - "ERR draw failed", or any ERR line between a RUN line and its END
     - RUN lines without their END (or END n=<n>)
     - a READY or RUN line that names another board
@@ -201,6 +203,10 @@ clean() {
     }'
 }
 
+# What probe-rs says when it stopped the firmware itself: on a hard fault or a
+# core reset, and on a locked up core. Run and check mode both look for these.
+probe_stop='Firmware exited unexpectedly: |Run loop exited due to a locked up core'
+
 # ---------------------------------------------------------------- check mode
 
 # Appends cargo's feature arguments for the reference of RUN_FEATURES to args.
@@ -253,13 +259,25 @@ check_mode() {
             die "the host reference failed"
     fi
     clean <"$log" >"$tmp/log"
+    # clean() drops probe-rs's messages: look for them in the log itself,
+    # wherever they are, without its colour codes.
+    local stopped nstopped=0
+    stopped=$(LC_ALL=C tr -d '\r\000' <"$log" | LC_ALL=C sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' |
+        LC_ALL=C grep -aoE "(Error: )?($probe_stop).*" || true)
     # With an empty reference, awk would take the log for the reference.
     if ! grep -q '^RUN ' "$tmp/ref"; then
         echo "ERROR the reference has no RUN line"
         exit 1
     fi
+    if [ -n "$stopped" ]; then
+        local message
+        while IFS= read -r message; do
+            echo "ERROR probe-rs stopped the firmware: $message"
+            nstopped=$((nstopped + 1))
+        done <<<"$stopped"
+    fi
 
-    LC_ALL=C awk -v board="$board" '
+    LC_ALL=C awk -v board="$board" -v nstopped="$nstopped" '
     function parse(line, f,    i, n, kv, eq) {
         delete f
         n = split(line, kv, " ")
@@ -287,6 +305,7 @@ check_mode() {
         return lastboard || cfg != lastcfg || f["i"] + 0 <= lasti
     }
     BEGIN {
+        errors = nstopped + 0
         nf = split("name kind n radius ok draw fnv lit", field, " ")
         nt = split("cycles us stack", timed, " ")
     }
@@ -547,16 +566,15 @@ die_on_fault() {
 # never printed. Dies if it did, after the protocol lines from line $1 on.
 check_probe_stopped() {
     local from=$1 out line what _
-    local stop='Firmware exited unexpectedly: |Run loop exited due to a locked up core'
-    LC_ALL=C grep -qaE "$stop" "$work/raw" || return 0
+    LC_ALL=C grep -qaE "$probe_stop" "$work/raw" || return 0
     # Let the stack trace finish.
     for _ in $(seq 600); do
         session_alive || break
         sleep 0.1
     done
     out=$(LC_ALL=C tr -d '\r\000' <"$work/raw" | LC_ALL=C sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' |
-        LC_ALL=C sed -nE "/$stop/,\$p")
-    line=$(LC_ALL=C grep -m 1 -oE "(Error: )?($stop).*" <<<"$out")
+        LC_ALL=C sed -nE "/$probe_stop/,\$p")
+    line=$(LC_ALL=C grep -m 1 -oE "(Error: )?($probe_stop).*" <<<"$out")
     case $line in
     *'locked up'*) what="the core locked up" ;;
     *) what="probe-rs halted the firmware (hard fault, reset or breakpoint)" ;;

@@ -123,6 +123,28 @@ sed 's/lit=[0-9]*/&\x00/' "$log" >"$tmp/nul.log"
 # The reference itself is a valid log.
 cp "$ref" "$tmp/ref.log"
 
+# probe-rs's own messages, before, inside (above the pie5 line) and after the
+# block: as run mode prints them, in colour, and behind a prefix.
+esc=$'\033'
+stops=(
+    'Firmware exited unexpectedly: Exception'
+    'Error: Run loop exited due to a locked up core'
+)
+forms=(plain colour prefix)
+for m in 0 1; do
+    for form in "${forms[@]}"; do
+        case $form in
+        plain) line=${stops[m]} ;;
+        # Codes around the line and inside the words that are looked for.
+        colour) line="${esc}[1m${esc}[31m${stops[m]/ed /ed${esc}[0m ${esc}[33m}${esc}[0m"$'\r' ;;
+        prefix) line="Terminal>  WARN probe_rs::cmd::run: ${stops[m]}" ;;
+        esac
+        { printf '%s\n' "$line"; cat "$log"; } >"$tmp/stop$m-$form-before.log"
+        L=$line awk '/name=pie5/ { print ENVIRON["L"] } { print }' "$log" >"$tmp/stop$m-$form-inside.log"
+        { cat "$log"; printf '%s\n' "$line"; } >"$tmp/stop$m-$form-after.log"
+    done
+done
+
 # Every awk on the machine, through an `awk` early in PATH.
 awks=()
 for a in awk gawk mawk nawk original-awk "busybox awk"; do
@@ -167,6 +189,19 @@ for a in "${awks[@]}"; do
     broken "a PANIC line" panic '^ERROR the firmware stopped: PANIC$'
     broken "a PANIC line behind a timestamp" panic-time '^ERROR the firmware stopped: PANIC$'
     broken "a PANIC line, then a full rerun" panic-reset '^ERROR the firmware stopped: PANIC src/main.rs:1$'
+    for m in 0 1; do
+        for form in "${forms[@]}"; do
+            for at in before inside after; do
+                broken "probe-rs message $m, $form, $at the block" "stop$m-$form-$at" \
+                    "^ERROR probe-rs stopped the firmware: ${stops[m]}\$"
+                if grep -qx 'check frdm-mcxa153: 3 match, 0 bad (0 missing), 1 errors' "$tmp/out"; then
+                    pass "[$a] probe-rs message $m, $form, $at: counted as one error"
+                else
+                    fail "[$a] probe-rs message $m, $form, $at: wrong summary"
+                fi
+            done
+        done
+    done
     broken "a HARDFAULT line" fault '^ERROR the firmware stopped: HARDFAULT pc=00001234 '
     broken "ERR draw failed (MCXA153)" draw-frdm '^ERROR failed run: ERR draw failed$'
     broken "ERR draw failed i=0 (Core Basic)" draw-m5 '^ERROR failed run: ERR draw failed i=0$'
@@ -801,6 +836,11 @@ EOF
     stopped "run: a fault caught by probe-rs after the last END" "$ready\n$reply\n$caught" \
         "probe-rs halted the firmware" list FW_MODE=stop FW_REPLY="$reply\n$caught\n"
     traced "run: caught after END"
+    # The log that run mode just wrote does not pass check either.
+    cp "$tmp/fw.out" "$tmp/caught.log"
+    expect "check: the log of a run with a fault caught by probe-rs" 1 \
+        "^ERROR probe-rs stopped the firmware: $caught\$" \
+        "$run" check frdm-mcxa153 "$tmp/caught.log" "$ref"
     stopped "run: a locked up core" "$ready\n$locked" "the core locked up" list \
         FW_MODE=stop FW_REPLY="$locked\n"
     stopped "run: a fault caught by probe-rs before READY" "$caught" \
