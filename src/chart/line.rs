@@ -6,12 +6,14 @@
 //!
 //! # Features
 //!
-//! - **Multi-series support**: Display multiple data series with different colors
+//! - **One series per draw**: `draw` takes a single `StaticDataSeries<Point2D, 256>`;
+//!   see [Several Series](#several-series)
 //! - **Marker customization**: Various shapes (circle, square, diamond, triangle) with configurable size and color
 //! - **Area filling**: Fill the area under the line with customizable colors
-//! - **Smooth curves**: Optional bezier curve smoothing for professional appearance
-//! - **Grid integration**: Support for both legacy and modern grid systems
-//! - **Axis integration**: Full support for linear axes with labels and ticks
+//! - **Smooth curves**: Optional Catmull-Rom spline smoothing
+//! - **Grid integration**: A grid system given to [`LineChartBuilder::with_grid`]
+//! - **Axis integration**: Linear axes with labels and ticks, given to
+//!   [`LineChartBuilder::with_x_axis`] and [`LineChartBuilder::with_y_axis`]
 //! - **Animation support**: Real-time data streaming and smooth transitions (feature-gated)
 //! - **Memory efficient**: Static allocation with compile-time bounds
 //!
@@ -97,20 +99,89 @@
 //!
 //! # With Axes and Grid
 //!
+//! Give the grid and the axes to the builder. [`ChartConfig`] has no axes, and
+//! its `show_grid` field has no effect.
+//!
 //! ```rust
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
+//! use embedded_charts::axes::presets;
+//! use embedded_charts::grid::{GridBuilder, GridSpacing};
+//! use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565};
 //!
-//! // Simple example with line chart styling
-//! let chart = LineChart::builder()
-//!     .line_color(Rgb565::BLUE)
-//!     .line_width(2)
-//!     .build()?;
+//! let mut data: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+//! data.push(Point2D::new(0.0, 2.0))?;
+//! data.push(Point2D::new(10.0, 8.0))?;
 //!
-//! // Axes and grids can be configured through the chart config
-//! // This is a simplified example focusing on basic line chart usage
-//! # Ok::<(), embedded_charts::error::ChartError>(())
+//! let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
+//! let render = |chart: LineChart<Rgb565>, show_grid: bool| {
+//!     let config = ChartConfig { show_grid, ..Default::default() };
+//!     let mut display = MockDisplay::<Rgb565>::new();
+//!     display.set_allow_overdraw(true);
+//!     display.set_allow_out_of_bounds_drawing(true);
+//!     chart.draw(&data, &config, viewport, &mut display).map(|()| display)
+//! };
+//!
+//! let plain = render(LineChart::builder().build()?, false)?;
+//! // `show_grid` changes no pixel.
+//! assert!(render(LineChart::builder().build()?, true)? == plain);
+//!
+//! let grid = GridBuilder::new()
+//!     .horizontal_linear(GridSpacing::DataUnits(2.0))
+//!     .build();
+//! let with_grid = LineChart::builder().with_grid(grid).build()?;
+//! assert!(render(with_grid, false)? != plain);
+//!
+//! let x_axis = presets::x_axis_bottom(0.0, 10.0).build()?;
+//! let with_x_axis = LineChart::builder().with_x_axis(x_axis).build()?;
+//! assert!(render(with_x_axis, false)? != plain);
+//!
+//! let y_axis = presets::y_axis_left(0.0, 10.0).build()?;
+//! let with_y_axis = LineChart::builder().with_y_axis(y_axis).build()?;
+//! assert!(render(with_y_axis, false)? != plain);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! # Several Series
+//!
+//! To overlay series, draw each one into the same viewport. Give every draw the
+//! same x and y axes, or each series is scaled to its own data. Set a background
+//! color only for the first draw: a later one would paint over what is there.
+//!
+//! ```rust
+//! use embedded_charts::prelude::*;
+//! use embedded_charts::axes::presets;
+//! use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565};
+//!
+//! let mut first: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+//! first.push(Point2D::new(0.0, 2.0))?;
+//! first.push(Point2D::new(10.0, 2.0))?;
+//! let mut second: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+//! second.push(Point2D::new(0.0, 8.0))?;
+//! second.push(Point2D::new(10.0, 8.0))?;
+//!
+//! let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
+//! let config: ChartConfig<Rgb565> = ChartConfig::default();
+//! let mut display = MockDisplay::<Rgb565>::new();
+//! display.set_allow_overdraw(true);
+//! display.set_allow_out_of_bounds_drawing(true);
+//!
+//! for (data, color) in [(&first, Rgb565::BLUE), (&second, Rgb565::RED)] {
+//!     LineChart::builder()
+//!         .line_color(color)
+//!         .with_x_axis(presets::x_axis_bottom(0.0, 10.0).build()?)
+//!         .with_y_axis(presets::y_axis_left(0.0, 10.0).build()?)
+//!         .build()?
+//!         .draw(data, &config, viewport, &mut display)?;
+//! }
+//! # use embedded_graphics::prelude::PointsIter;
+//! # for color in [Rgb565::BLUE, Rgb565::RED] {
+//! #     assert!(viewport.points().any(|p| display.get_pixel(p) == Some(color)));
+//! # }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! For lines stacked on each other (each layer added to those below it) use
+//! `AnimatedStackedLineChart` (feature `stacked-charts`).
 
 use crate::axes::traits::Axis;
 use crate::chart::traits::AxisChart;
