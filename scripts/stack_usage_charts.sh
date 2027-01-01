@@ -190,17 +190,19 @@ fi
 log "Building tests/stack-usage-charts (release, $TARGET)..."
 # The crate's .cargo/config.toml (target) is found from the working directory,
 # so build from inside the crate. The linker script comes from its build.rs.
-(cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" --no-default-features --features "$backend" >&2)
+# Every build passes --target-dir, which overrides CARGO_TARGET_DIR and cargo's
+# configuration, so that the image is where ELF points.
+(cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" --target-dir "$CRATE/target" --no-default-features --features "$backend" >&2)
 ELF="$CRATE/target/$TARGET/release/stack-usage-charts"
 # The legend/axes/grid part scenarios are a second image (feature "parts"):
 # in the same image they would share one LineChart::draw with the combined
 # scenario and change how LTO inlines it, moving the existing numbers.
 PARTS_ELF="$CRATE/target/$TARGET/release/stack-usage-charts-parts"
 cp "$ELF" "$ELF.main"
-(cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" --no-default-features --features "$backend,parts" >&2)
+(cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" --target-dir "$CRATE/target" --no-default-features --features "$backend,parts" >&2)
 cp "$ELF" "$PARTS_ELF"
 for name in "${SOLO[@]}"; do
-    (cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" --no-default-features --features "$backend,$name" >&2)
+    (cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" --target-dir "$CRATE/target" --no-default-features --features "$backend,$name" >&2)
     cp "$ELF" "$CRATE/target/$TARGET/release/stack-usage-charts-$name"
 done
 mv "$ELF.main" "$ELF"
