@@ -23,7 +23,7 @@ Changelog:
 - `AnimatedStackedLineChart` draws its outlines with about half the arithmetic and fewer single pixels, and sends horizontal and vertical outline segments as one `fill_solid` each; the finished picture is unchanged.
 
 diff --git a/src/chart/stacked.rs b/src/chart/stacked.rs
-index 6acdf79..c3ca5c5 100644
+index 27ba95a6..7db5baa9 100644
 --- a/src/chart/stacked.rs
 +++ b/src/chart/stacked.rs
 @@ -5,6 +5,7 @@
@@ -102,9 +102,9 @@ index 6acdf79..c3ca5c5 100644
                  }
              }
          }
-@@ -985,58 +995,81 @@ where
-         let screen_x = |point_idx: usize| -> i32 {
-             draw_area.top_left.x + ((point_idx as f32 / x_span) * width_f32) as i32
+@@ -999,59 +1009,47 @@ where
+             };
+             draw_area.top_left.x + (fraction * width_f32) as i32
          };
 -        // Screen point of a layer's cumulative top edge at `point_idx`.
 -        let layer_point = |layer_idx: usize, point_idx: usize| -> Point {
@@ -159,7 +159,7 @@ index 6acdf79..c3ca5c5 100644
                  top_start = top_end;
                  bottom_start = bottom_end;
              }
--
+ 
 -            // Draw the outline for this layer
 -            let mut start = layer_point(layer_idx, 0);
 -            for point_idx in 1..data_point_count {
@@ -172,8 +172,17 @@ index 6acdf79..c3ca5c5 100644
 -                }
 -                start = end;
 -            }
-         }
- 
+-
+             // One point has no area and no outline: a dot shows it.
+             if data_point_count == 1 {
+                 let side = self.line_width.clamp(1, 255);
+                 let half = Point::new_equal((side / 2) as i32);
+-                let dot = Rectangle::new(start - half, Size::new_equal(side));
++                let dot = Rectangle::new(top_start - half, Size::new_equal(side));
+                 target
+                     .fill_solid(&dot.intersection(&draw_area), color)
+                     .map_err(|_| ChartError::RenderingError)?;
+@@ -1061,6 +1059,41 @@ where
          Ok(())
      }
  
@@ -215,7 +224,7 @@ index 6acdf79..c3ca5c5 100644
      /// Fill the quadrilateral `p1`, `p2`, `p3`, `p4` with rectangles: the
      /// union of the triangles on both sides of the diagonal `p1`-`p3`.
      ///
-@@ -1255,6 +1288,19 @@ where
+@@ -1279,6 +1312,19 @@ where
      }
  }
  
@@ -235,7 +244,7 @@ index 6acdf79..c3ca5c5 100644
  /// Width to draw the outline from `a` to `b` with: `width`, halved until
  /// embedded-graphics can compute the stroke in `i32`. `None` if there is
  /// nothing to draw: the width is 0 or the line is too long for any width.
-@@ -1274,6 +1320,11 @@ fn outline_width(a: Point, b: Point, width: u32) -> Option<u32> {
+@@ -1298,6 +1344,11 @@ fn outline_width(a: Point, b: Point, width: u32) -> Option<u32> {
      if major > ROOT {
          return None;
      }
@@ -247,7 +256,7 @@ index 6acdf79..c3ca5c5 100644
  
      // embedded-graphics draws a stroke as parallel lines, alternating between
      // both sides, and adds `2 * major` or `2 * minor` to its thickness for
-@@ -1323,6 +1374,216 @@ fn outline_width(a: Point, b: Point, width: u32) -> Option<u32> {
+@@ -1347,6 +1398,216 @@ fn outline_width(a: Point, b: Point, width: u32) -> Option<u32> {
      (width > 0).then_some(width as u32)
  }
  
@@ -464,7 +473,7 @@ index 6acdf79..c3ca5c5 100644
  /// Builder for animated stacked line charts
  #[derive(Debug)]
  pub struct AnimatedStackedLineChartBuilder<C: PixelColor> {
-@@ -1536,6 +1797,35 @@ mod tests {
+@@ -1560,6 +1821,35 @@ mod tests {
          );
      }
  
@@ -501,7 +510,7 @@ index 6acdf79..c3ca5c5 100644
      /// quotient.
      #[test]
 diff --git a/tests/dashboard_panel_target_charts.rs b/tests/dashboard_panel_target_charts.rs
-index 70a899e..2cbe26e 100644
+index 70a899ee..2cbe26e5 100644
 --- a/tests/dashboard_panel_target_charts.rs
 +++ b/tests/dashboard_panel_target_charts.rs
 @@ -407,6 +407,21 @@ fn stacked_line_panels() {
@@ -527,7 +536,7 @@ index 70a899e..2cbe26e 100644
              compare(
                  &format!("stacked lines {shape}, width {width}"),
 diff --git a/tests/everyday_data.rs b/tests/everyday_data.rs
-index 3d1b992..56a4fd2 100644
+index 3d1b992c..56a4fd2c 100644
 --- a/tests/everyday_data.rs
 +++ b/tests/everyday_data.rs
 @@ -549,6 +549,7 @@ mod bar_checks {
@@ -676,7 +685,7 @@ index 3d1b992..56a4fd2 100644
      }
  }
 diff --git a/tests/robustness_stacked.rs b/tests/robustness_stacked.rs
-index 65dfbbe..7a7d047 100644
+index 612442bc..5c95395d 100644
 --- a/tests/robustness_stacked.rs
 +++ b/tests/robustness_stacked.rs
 @@ -15,6 +15,7 @@ use embedded_graphics::{
@@ -687,7 +696,7 @@ index 65dfbbe..7a7d047 100644
  
  type Data = StackedData<Point2D, 256>;
  
-@@ -394,26 +395,21 @@ fn clipping_target_stacked() {
+@@ -394,21 +395,16 @@ fn clipping_target_stacked() {
      });
  }
  
@@ -696,6 +705,12 @@ index 65dfbbe..7a7d047 100644
 -struct OutlineTarget {
 -    pixels: u64,
 -    hash: u64,
+-}
+-
+-impl OutlineTarget {
+-    fn new() -> Self {
+-        Self { pixels: 0, hash: 0 }
+-    }
 +/// Keeps the calls in the layer's colour and leaves the background out.
 +/// Rectangles are not taken apart, so that wide viewports stay cheap.
 +#[derive(Default)]
@@ -704,25 +719,22 @@ index 65dfbbe..7a7d047 100644
 +    pixels: Vec<Point>,
  }
  
--impl OutlineTarget {
--    fn new() -> Self {
--        Self { pixels: 0, hash: 0 }
--    }
--}
--
--impl OriginDimensions for OutlineTarget {
-+impl OriginDimensions for LayerTarget {
-     fn size(&self) -> Size {
-         Size::new(TARGET_SIZE, TARGET_SIZE)
+ /// Large enough that the clip to the viewport keeps all of `OUTLINE_MARGIN`.
+-impl Dimensions for OutlineTarget {
++impl Dimensions for LayerTarget {
+     fn bounding_box(&self) -> Rectangle {
+         Rectangle::new(Point::new_equal(-(1 << 29)), Size::new_equal(1 << 30))
      }
- }
+@@ -418,7 +414,7 @@ impl Dimensions for OutlineTarget {
+ /// viewport, and these tests compare whole strokes.
+ const OUTLINE_MARGIN: u32 = 30_000;
  
 -impl DrawTarget for OutlineTarget {
 +impl DrawTarget for LayerTarget {
      type Color = Rgb565;
      type Error = core::convert::Infallible;
  
-@@ -421,74 +417,113 @@ impl DrawTarget for OutlineTarget {
+@@ -426,34 +422,57 @@ impl DrawTarget for OutlineTarget {
      where
          I: IntoIterator<Item = Pixel<Rgb565>>,
      {
@@ -785,35 +797,28 @@ index 65dfbbe..7a7d047 100644
      chart_outline(size, first, last, line_width)
  }
  
--/// Outline of one layer with two values in a `size` viewport.
+-/// Outline of one layer with two values in a `size` plot at the origin.
 -fn chart_outline(size: Size, first: f32, last: f32, line_width: u32) -> OutlineTarget {
-+/// One layer with two values in a `size` viewport.
++/// One layer with two values in a `size` plot at the origin.
 +fn chart_outline(size: Size, first: f32, last: f32, line_width: u32) -> Drawn {
      let data = build(&[vec![Point2D::new(0.0, first), Point2D::new(1.0, last)]]);
 -    let mut chart = AnimatedStackedLineChart::<Rgb565>::new();
 -    chart.set_line_width(line_width);
 -    let mut target = OutlineTarget::new();
--    chart
--        .draw(
--            &data,
--            &clipping_config(),
--            Rectangle::new(Point::zero(), size),
--            &mut target,
--        )
--        .unwrap();
+     let config = ChartConfig {
+         margins: Margins::all(OUTLINE_MARGIN),
+         ..clipping_config()
+@@ -462,39 +481,55 @@ fn chart_outline(size: Size, first: f32, last: f32, line_width: u32) -> OutlineT
+         Point::new_equal(-(OUTLINE_MARGIN as i32)),
+         size + Size::new_equal(2 * OUTLINE_MARGIN),
+     );
+-    chart.draw(&data, &config, viewport, &mut target).unwrap();
 -    target
 +    let draw = |line_width| {
 +        let mut chart = AnimatedStackedLineChart::<Rgb565>::new();
 +        chart.set_line_width(line_width);
 +        let mut target = LayerTarget::default();
-+        chart
-+            .draw(
-+                &data,
-+                &clipping_config(),
-+                Rectangle::new(Point::zero(), size),
-+                &mut target,
-+            )
-+            .unwrap();
++        chart.draw(&data, &config, viewport, &mut target).unwrap();
 +        target
 +    };
 +    // Without a line there is the area alone.
@@ -872,7 +877,7 @@ index 65dfbbe..7a7d047 100644
                  "{size:?}, rising {rising}, width {line_width}"
              );
          }
-@@ -501,7 +536,8 @@ fn check_outline(size: Size, rising: bool, line_width: u32) {
+@@ -507,7 +542,8 @@ fn check_outline(size: Size, rising: bool, line_width: u32) {
  fn lines_thick_outline_on_large_viewport() {
      for rising in [false, true] {
          let drawn = corner_outline(Size::new(1200, 800), rising, 20);
@@ -882,7 +887,7 @@ index 65dfbbe..7a7d047 100644
      }
  }
  
-@@ -510,9 +546,10 @@ fn lines_thick_outline_on_large_viewport() {
+@@ -516,9 +552,10 @@ fn lines_thick_outline_on_large_viewport() {
  fn lines_outline_too_long_for_any_width() {
      for width in [0, 1, 20, u32::MAX] {
          let drawn = corner_outline(Size::new(1 << 30, 10), true, width);
@@ -895,7 +900,7 @@ index 65dfbbe..7a7d047 100644
  }
  
  // Regression: embedded-graphics measures a segment without length as one pixel
-@@ -531,9 +568,8 @@ fn lines_outline_without_length() {
+@@ -537,9 +574,8 @@ fn lines_outline_without_length() {
      ] {
          let drawn = chart_outline(size, 1.0, 1.0, line_width);
          let plain = plain_outline(Point::zero(), Point::zero(), drawn_width).unwrap();
@@ -908,10 +913,10 @@ index 65dfbbe..7a7d047 100644
          );
      }
 diff --git a/tests/stacked_line_spans.rs b/tests/stacked_line_spans.rs
-index f13a129..efd9cee 100644
+index d58751d6..df9a31d2 100644
 --- a/tests/stacked_line_spans.rs
 +++ b/tests/stacked_line_spans.rs
-@@ -30,23 +30,19 @@ type Span = (i32, i32, i32);
+@@ -31,23 +31,19 @@ type Span = (i32, i32, i32);
  #[derive(Default)]
  struct Recorder {
      pixels: BTreeMap<(i32, i32), Rgb565>,
@@ -939,7 +944,7 @@ index f13a129..efd9cee 100644
      }
  
      fn total_pixels(&self) -> usize {
-@@ -86,7 +82,6 @@ impl DrawTarget for Recorder {
+@@ -88,7 +84,6 @@ impl DrawTarget for Recorder {
          I: IntoIterator<Item = Pixel<Rgb565>>,
      {
          self.iter_calls += 1;
@@ -947,7 +952,7 @@ index f13a129..efd9cee 100644
          for Pixel(p, c) in pixels {
              self.iter_pixels += 1;
              self.pixels.insert((p.x, p.y), c);
-@@ -97,7 +92,9 @@ impl DrawTarget for Recorder {
+@@ -99,7 +94,9 @@ impl DrawTarget for Recorder {
      fn fill_solid(&mut self, area: &Rectangle, color: Rgb565) -> Result<(), Self::Error> {
          let x = area.top_left.x;
          let end = x + area.size.width as i32 - 1;
@@ -958,7 +963,7 @@ index f13a129..efd9cee 100644
              self.fills.push(Vec::new());
          }
          // A taller fill counts as one span in each of its rows.
-@@ -118,6 +115,14 @@ fn viewport(x: i32, y: i32, width: u32, height: u32) -> Rectangle {
+@@ -120,6 +117,14 @@ fn viewport(x: i32, y: i32, width: u32, height: u32) -> Rectangle {
  
  /// Draw without margins and background, so that every fill is a layer's.
  fn draw(layers: &[Vec<f32>], viewport: Rectangle) -> Recorder {
@@ -973,7 +978,7 @@ index f13a129..efd9cee 100644
      let mut data = StackedData::<Point2D, 256>::new();
      for (i, values) in layers.iter().enumerate() {
          let mut series = StaticDataSeries::<Point2D, 256>::new();
-@@ -137,9 +142,7 @@ fn draw(layers: &[Vec<f32>], viewport: Rectangle) -> Recorder {
+@@ -139,9 +144,7 @@ fn draw(layers: &[Vec<f32>], viewport: Rectangle) -> Recorder {
          ..ChartConfig::default()
      };
      let mut target = Recorder::default();
@@ -982,9 +987,9 @@ index f13a129..efd9cee 100644
 -        .unwrap();
 +    chart.draw(&data, &config, viewport, &mut target).unwrap();
      target
- }
- 
-@@ -308,14 +311,13 @@ fn the_picture_is_unchanged() {
+         .pixels
+         .retain(|&(x, y), _| viewport.contains(Point::new(x, y)));
+@@ -313,14 +316,13 @@ fn the_picture_is_unchanged() {
  }
  
  /// The fills of a chart with two points, one list per layer: with one segment
@@ -1004,7 +1009,7 @@ index f13a129..efd9cee 100644
  }
  
  #[test]
-@@ -369,10 +371,10 @@ fn crossing_edges_use_two_spans_only_around_a_gap() {
+@@ -374,10 +376,10 @@ fn crossing_edges_use_two_spans_only_around_a_gap() {
  #[test]
  fn the_number_of_calls_is_limited() {
      for (points, max_calls, max_setups, max_pixels) in

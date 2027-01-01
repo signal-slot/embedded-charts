@@ -1,13 +1,14 @@
 # Finding: stacked line outlines cost most of what is left after the fill patch
 
-**State:** open, last checked on main at `e4406be`.
+**State:** open, last checked on main at `4cb9c04`.
 [`stacked-outline.patch`](stacked-outline.patch) is not applied, because
 `src/chart/stacked.rs` belongs to other work.
 
 With [`stacked-fill-runs`](../stacked-fill-runs/README.md) applied, about 73 % of
 the instructions of a chart with 3x256 points are the outline and the maths of the
-points. Each layer point is mapped to the screen several times, and
-embedded-graphics' line iterator takes about 38 instructions per outline pixel.
+points (from the study below, made at `174ca99`). Each layer point is mapped to
+the screen several times, and embedded-graphics' line iterator takes about 38
+instructions per outline pixel.
 
 ## The patch
 
@@ -33,13 +34,13 @@ variant that keeps every draw call.
 
 ## Results
 
-Instructions of one frame, `scripts/instr_count.sh` at `e4406be`, `floating-point`
+Instructions of one frame, `scripts/instr_count.sh` at `4cb9c04`, `floating-point`
 backend, rustc 1.101.0 (4fe83d837 2026-12-22), QEMU 8.2.2. These are emulated
 Cortex-M33 counts, not time. **Nothing ran on a board.**
 
 | `stackedline3x16` (128x64) | Before | Fill patch | Both patches |
 |---|--:|--:|--:|
-| instructions | 698,800 | 383,450 | **305,750** |
+| instructions | 818,600 | 484,450 | **408,300** |
 | `fill_solid` calls | 853 | 472 | 472 |
 | `draw_iter` pixels | 910 | 910 | **747** |
 
@@ -74,13 +75,15 @@ changes; no pixel of a finished picture does. No pinned picture hash is changed.
 The edited `everyday_data.rs` and `robustness_stacked.rs` also pass on the library
 with the fill patch alone, so they do not depend on this change.
 
-What was compared at `e4406be`, with and without both patches:
+What was compared at `4cb9c04`, with and without both patches:
 
 - `check.sh all`: the 5,400 random charts of the fill finding, as a 128x96 display
   shows them, in six configurations. None differs.
-- The same charts, not clipped and with lines of 1 to 40 px, with each of the five
-  backends. None differs. This used an edited copy that is not stored.
 - With both patches, `cargo test` and `cargo test --all-features` pass.
+
+At `e4406be`, and not repeated since: the same charts, not clipped and with lines
+of 1 to 40 px, with each of the five backends. None differed. This used an edited
+copy that is not stored.
 
 ## Landing it
 
@@ -101,8 +104,9 @@ entry. After landing:
 ## The fallback
 
 If the order of the drawing must not change yet, there is a smaller version: every
-outline pixel is still sent, and after the area as today. It needs 350,300
-instructions for `stackedline3x16` and, from the study, 5,708,100 for 256 points at
+outline pixel is still sent, and after the area as today. At `e4406be` it needed
+350,300 instructions for `stackedline3x16`, where both patches needed 305,750 and
+the fill patch alone 383,450; from the study, it needs 5,708,100 for 256 points at
 320x240. **No test needs an edit** beyond those of the fill patch: the stacked tests
 passed with it in all six configurations at `e4406be`.
 
