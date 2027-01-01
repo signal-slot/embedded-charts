@@ -1,5 +1,6 @@
 //! Rendering utilities for chart components.
 
+use crate::chart::axis_line::{axis_line_rect, drawable_rect};
 use crate::error::{RenderError, RenderResult};
 use crate::style::{
     FillPattern, FillStyle, GradientDirection, LinePattern, LineStyle, LinearGradient, PatternFill,
@@ -431,6 +432,34 @@ fn major_length(start: Point, end: Point) -> u64 {
     dx.unsigned_abs().max(dy.unsigned_abs())
 }
 
+/// Draw a solid horizontal or vertical line anywhere in `i32`.
+///
+/// Not inlined, and without the line style: otherwise a program that only draws
+/// solid grids gets the code for dashes too.
+#[inline(never)]
+fn draw_solid_straight_line<D: DrawTarget>(
+    start: Point,
+    end: Point,
+    color: D::Color,
+    width: u32,
+    target: &mut D,
+) -> Result<(), D::Error> {
+    let near = |v: i32| i64::from(v).abs() <= SAFE_COORD;
+    if near(start.x) && near(start.y) && near(end.x) && near(end.y) {
+        return Line::new(start, end)
+            .into_styled(PrimitiveStyle::with_stroke(color, width))
+            .draw(target);
+    }
+    // embedded-graphics overflows when it strokes a line next to the `i32`
+    // limits, so fill the same pixels there.
+    match axis_line_rect(start, end, width)
+        .and_then(|rect| drawable_rect(rect, target.bounding_box()))
+    {
+        Some(rect) => target.fill_solid(&rect, color),
+        None => Ok(()),
+    }
+}
+
 /// Draw a line of `width > 0` whose pattern is already `phase` pixels along at
 /// `start`.
 ///
@@ -448,10 +477,9 @@ where
     C: PixelColor,
     D: DrawTarget<Color = C>,
 {
-    let solid = PrimitiveStyle::with_stroke(style.color, style.width);
     if start == end {
         if dashes.is_on(phase) {
-            Line::new(start, end).into_styled(solid).draw(target)?;
+            draw_solid_straight_line(start, end, style.color, style.width, target)?;
         }
         return Ok(());
     }
@@ -460,6 +488,7 @@ where
     }
 
     // The pixels of the solid line, cut along the major axis
+    let solid = PrimitiveStyle::with_stroke(style.color, style.width);
     let along_x = (i64::from(end.x) - i64::from(start.x)).unsigned_abs()
         > (i64::from(end.y) - i64::from(start.y)).unsigned_abs();
     let axis = |p: Point| i64::from(if along_x { p.x } else { p.y });
@@ -687,6 +716,57 @@ impl Window {
             )
         })
     }
+
+    /// The part of the pixels from (`left`, `top`) to (`right`, `bottom`) inside
+    /// the window, which must be one of [`of`](Self::of).
+    ///
+    /// Without the last `i32` column and row, as in [`visible_part`].
+    fn area(&self, [left, top, right, bottom]: [i64; 4]) -> Option<Rectangle> {
+        let last = i64::from(i32::MAX) - 1;
+        let (left, right) = (left.max(self.left), right.min(self.right).min(last));
+        let (top, bottom) = (top.max(self.top), bottom.min(self.bottom).min(last));
+        (left <= right && top <= bottom).then(|| {
+            Rectangle::new(
+                Point::new(left as i32, top as i32),
+                Size::new((right - left) as u32 + 1, (bottom - top) as u32 + 1),
+            )
+        })
+    }
+}
+
+/// Whether `embedded-graphics` can draw `rect` with a centred stroke of `width`:
+/// it computes the outline in `i32`.
+fn fits_with_stroke(rect: Rectangle, width: u32) -> bool {
+    const MAX: i64 = i32::MAX as i64;
+    let outside = i64::from(width / 2);
+    let fits = |start: i32, len: u32| {
+        let start = i64::from(start) - outside;
+        // The stroke of a side without pixels is moved by one.
+        let len = i64::from(len.max(1)) + 2 * outside;
+        start >= i64::from(i32::MIN) && len <= MAX && start + len <= MAX
+    };
+    fits(rect.top_left.x, rect.size.width) && fits(rect.top_left.y, rect.size.height)
+}
+
+/// First and last column and row (left, top, right, bottom) of a rectangle with
+/// a centred stroke, and of the part inside the stroke.
+///
+/// If the stroke covers everything, the part inside is empty and below it.
+fn stroked_edges(rect: Rectangle, width: u32) -> ([i64; 4], [i64; 4]) {
+    let width = i64::from(width);
+    // A centred stroke has its odd pixel inside, as in `embedded-graphics`.
+    let (outside, inside) = (width / 2, width - width / 2);
+    // It puts the stroke of a side without pixels one further right or down.
+    let x = i64::from(rect.top_left.x) + i64::from(rect.size.width == 0);
+    let y = i64::from(rect.top_left.y) + i64::from(rect.size.height == 0);
+    let right = i64::from(rect.top_left.x) + i64::from(rect.size.width.max(1)) - 1;
+    let bottom = i64::from(rect.top_left.y) + i64::from(rect.size.height.max(1)) - 1;
+    let outer = [x - outside, y - outside, right + outside, bottom + outside];
+    let inner = [x + inside, y + inside, right - inside, bottom - inside];
+    if inner[0] > inner[2] || inner[1] > inner[3] {
+        return (outer, [outer[0], outer[3] + 1, outer[2], outer[3]]);
+    }
+    (outer, inner)
 }
 
 /// The largest length of an outline edge that is drawn without clipping it
@@ -771,6 +851,10 @@ impl ChartRenderer {
     ///
     /// A gradient or pattern spans the whole rectangle, but only the part inside
     /// the bounding box of the target is handed over, whatever the size.
+    ///
+    /// A solid rectangle is handed over whole, unless it is wider or higher than
+    /// `i32::MAX` or touches the last `i32` column or row: then it is cut to the
+    /// bounding box of the target too.
     pub fn draw_filled_rectangle<C, D>(
         rect: Rectangle,
         fill_style: &FillStyle<C>,
@@ -781,6 +865,9 @@ impl ChartRenderer {
         D: DrawTarget<Color = C>,
     {
         if let Some(color) = fill_style.solid_color() {
+            let Some(rect) = drawable_rect(rect, target.bounding_box()) else {
+                return Ok(());
+            };
             rect.into_styled(PrimitiveStyle::with_fill(color))
                 .draw(target)
                 .map_err(|_| RenderError::DrawingFailed)?;
@@ -795,6 +882,11 @@ impl ChartRenderer {
     ///
     /// A gradient or pattern spans the whole rectangle and covers the pixels a
     /// solid fill covers; the stroke is on top.
+    ///
+    /// Any rectangle and stroke width can be given. Of a rectangle that does not
+    /// fit `i32` with its stroke, only the part inside the bounding box of the
+    /// target is handed over, without the last `i32` column and row; an edge that
+    /// is not there is not drawn.
     pub fn draw_rectangle<C, D>(
         rect: Rectangle,
         stroke_style: Option<&StrokeStyle<C>>,
@@ -807,6 +899,13 @@ impl ChartRenderer {
     {
         if let Some(fill) = fill_style.filter(|fill| fill.solid_color().is_none()) {
             return Self::draw_rectangle_pattern(rect, stroke_style, fill, target);
+        }
+
+        if !fits_with_stroke(rect, stroke_style.map_or(0, |stroke| stroke.width)) {
+            // The colour and not the style, which would link the gradient and
+            // pattern code into programs that only draw solid rectangles.
+            let color = fill_style.and_then(|fill| fill.solid_color());
+            return Self::draw_large_rectangle(rect, stroke_style, color, target);
         }
 
         let mut style_builder = PrimitiveStyleBuilder::new();
@@ -845,12 +944,21 @@ impl ChartRenderer {
         D: DrawTarget<Color = C>,
     {
         let fill = ShapeFill::new(fill_style, rect);
-        if stroke_style.is_none() {
+        let Some(stroke) = stroke_style else {
             // The same calls as below, without the corner sums of a styled
             // rectangle, which overflow next to the `i32` limits.
             return fill
                 .map_or(Ok(()), |fill| fill.fill_rect(&rect, target))
                 .map_err(|_| RenderError::DrawingFailed);
+        };
+        if !fits_with_stroke(rect, stroke.width) {
+            let (_, inner) = stroked_edges(rect, stroke.width);
+            let area = Window::of(target.bounding_box()).area(inner);
+            if let (Some(fill), Some(area)) = (fill, area) {
+                fill.fill_rect(&area, target)
+                    .map_err(|_| RenderError::DrawingFailed)?;
+            }
+            return Self::draw_large_rectangle(rect, stroke_style, None, target);
         }
         rect.into_styled(fill_target_style(stroke_style))
             .draw(&mut FillTarget {
@@ -862,6 +970,43 @@ impl ChartRenderer {
                 stroke: stroke_style.map(|stroke| stroke.color),
             })
             .map_err(|_| RenderError::DrawingFailed)
+    }
+
+    /// [`draw_rectangle`](Self::draw_rectangle) for a solid fill and a stroke that
+    /// do not fit `i32`: the same pixels, limited to the target.
+    ///
+    /// Not inlined, so that other rectangles do not pay for its stack frame.
+    #[inline(never)]
+    fn draw_large_rectangle<C, D>(
+        rect: Rectangle,
+        stroke_style: Option<&StrokeStyle<C>>,
+        fill_color: Option<C>,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        let (outer, inner) = stroked_edges(rect, stroke_style.map_or(0, |stroke| stroke.width));
+        let [left, top, right, bottom] = inner;
+        // Empty for a stroke of width 0
+        let stroke_color = stroke_style.map(|stroke| stroke.color);
+        let window = Window::of(target.bounding_box());
+
+        for (color, edges) in [
+            (fill_color, inner),
+            (stroke_color, [outer[0], outer[1], outer[2], top - 1]),
+            (stroke_color, [outer[0], bottom + 1, outer[2], outer[3]]),
+            (stroke_color, [outer[0], top, left - 1, bottom]),
+            (stroke_color, [right + 1, top, outer[2], bottom]),
+        ] {
+            if let (Some(color), Some(area)) = (color, window.area(edges)) {
+                target
+                    .fill_solid(&area, color)
+                    .map_err(|_| RenderError::DrawingFailed)?;
+            }
+        }
+        Ok(())
     }
 
     /// Draw a circle
@@ -1095,7 +1240,8 @@ impl ChartRenderer {
             // The pattern starts at the edge of `area`, seen or not.
             Some(dashes) => draw_patterned_line(start, end, style, dashes, skipped, target)
                 .map_err(|_| RenderError::DrawingFailed),
-            None => Self::draw_line(start, end, style, target),
+            None => draw_solid_straight_line(start, end, style.color, style.width, target)
+                .map_err(|_| RenderError::DrawingFailed),
         };
 
         // Draw vertical lines
@@ -1124,6 +1270,9 @@ impl ChartRenderer {
     }
 
     /// Clear an area with a background color
+    ///
+    /// Any area can be given, see
+    /// [`draw_filled_rectangle`](Self::draw_filled_rectangle).
     pub fn clear_area<C, D>(area: Rectangle, color: C, target: &mut D) -> RenderResult<()>
     where
         C: PixelColor,
@@ -1328,6 +1477,8 @@ pub mod text {
 
     impl TextRenderer {
         /// Draw text at the specified position
+        ///
+        /// Text that would pass the largest `i32` coordinate is not drawn.
         pub fn draw_text<C, D>(
             text: &str,
             position: Point,
@@ -1338,6 +1489,25 @@ pub mod text {
             C: PixelColor,
             D: DrawTarget<Color = C>,
         {
+            // embedded-graphics adds up the characters and lines in `i32`. For text
+            // without a colour it also adds the spacing after the last character.
+            let font = style.font;
+            let size = Self::text_size::<C>(text, font);
+            let width = size.width.saturating_add(font.character_spacing);
+            let below = if style.underline_color.is_none() {
+                0
+            } else {
+                // An underline can be below the characters.
+                (font.underline.offset + font.underline.height)
+                    .saturating_sub(font.character_size.height)
+            };
+            let height = size.height.saturating_add(below);
+            if position.x.checked_add_unsigned(width).is_none()
+                || position.y.checked_add_unsigned(height).is_none()
+            {
+                return Ok(());
+            }
+
             Text::with_baseline(text, position, *style, Baseline::Top)
                 .draw(target)
                 .map_err(|_| RenderError::TextRenderingFailed)?;
@@ -1367,6 +1537,9 @@ pub mod text {
         ///
         /// Text with several lines is centered as one block: the widest line is in
         /// the middle and the other lines start at the same left edge.
+        ///
+        /// Any container can be given. Text that would pass an `i32` limit is not
+        /// drawn.
         pub fn draw_centered_text<C, D>(
             text: &str,
             container: Rectangle,
@@ -1379,10 +1552,21 @@ pub mod text {
             D: DrawTarget<Color = C>,
         {
             let text_size = Self::text_size::<C>(text, font);
-            let x =
-                container.top_left.x + (container.size.width as i32 - text_size.width as i32) / 2;
-            let y =
-                container.top_left.y + (container.size.height as i32 - text_size.height as i32) / 2;
+            // Rounds towards zero, like a division in `i32`.
+            let middle = |start: i32, outer: u32, inner: u32| {
+                let start = i64::from(start) + (i64::from(outer) - i64::from(inner)) / 2;
+                i32::try_from(start).ok()
+            };
+            let (Some(x), Some(y)) = (
+                middle(container.top_left.x, container.size.width, text_size.width),
+                middle(
+                    container.top_left.y,
+                    container.size.height,
+                    text_size.height,
+                ),
+            ) else {
+                return Ok(());
+            };
 
             Self::draw_text(text, Point::new(x, y), style, target)
         }
