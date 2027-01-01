@@ -18,7 +18,7 @@ stackedline3x16 36884  # measured 36756 / 36740
 curve16 5448  # measured 5284 / 5320
 heatmap8x4 608  # measured 480 / 472
 boxplot5 696  # measured 568 / 544
-errorbars8 4712  # measured 4548 / 4584
+errorbars8 4964  # measured 4836 / 4792
 legendaxesgrid 5160  # measured 5000 / 5032
 dashboard2x2 7572  # measured 4964 / 7444
 partsplain 3928  # measured 3748 / 3800
@@ -34,7 +34,7 @@ stackedlineinplace 18312  # measured 18184 / 18128
 legendbuilder 2016  # measured 1888 / 1872
 legendnew 2136  # measured 2008 / 1992
 gaugezones8 3348  # measured 3036 / 3220
-curvemax 7452  # measured 7324 / 7304
+curvemax 7596  # measured 7468 / 7240
 errorbarsonly 976  # measured 848 / 840
 legendbuilder16 22600  # measured 22472 / 22464
 compactbuilder8 4104  # measured 3088 / 3976
