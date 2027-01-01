@@ -557,14 +557,15 @@ impl<T: Copy> Default for CustomTickGenerator<T> {
 
 /// Logarithmic tick generator for logarithmic scales
 ///
-/// The ticks are the whole powers of the base inside the limits, all of them
-/// major. A limit that misses a power only by a rounding error is that tick. If
-/// there are more powers than `max_ticks`, or than 32, only those whose
-/// exponent is a multiple of 2, 3, ... are returned, evenly over the whole
-/// range.
+/// The major ticks are the whole powers of the base inside the limits. A limit
+/// that misses a power only by a rounding error is that tick. If there are more
+/// powers than `max_ticks`, or than 32, only those whose exponent is a multiple
+/// of 2, 3, ... are returned, evenly over the whole range. Minor ticks are
+/// added only after [`with_minor_ticks`](Self::with_minor_ticks).
 ///
 /// There are no ticks if `min` is not positive and finite, if `max` is below
-/// `min` or NaN, if `max_ticks` is 0, or if no power lies inside the limits.
+/// `min` or NaN, or if `max_ticks` is 0, and no major ticks if no power lies
+/// inside the limits.
 #[derive(Debug, Clone)]
 pub struct LogTickGenerator {
     /// Base of the logarithm (typically 10)
@@ -592,8 +593,14 @@ impl LogTickGenerator {
         }
     }
 
-    /// Request minor ticks. This has no effect yet: only powers of the base are
-    /// generated.
+    /// Add unlabelled minor ticks at the whole multiples of each power that
+    /// are below the next one: 2, 3, ... 9, 20, 30, ... for base 10. Base 2
+    /// has none, and neither have bases above 32.
+    ///
+    /// The major ticks are the same with and without minor ticks. Minor
+    /// ticks get the room the major ticks leave in `max_ticks` and in the
+    /// list of 32; if not all fit, those at the upper end are left out. There
+    /// are none if not every power in the range is a major tick.
     pub fn with_minor_ticks(mut self) -> Self {
         self.include_minor_ticks = true;
         self
@@ -612,7 +619,33 @@ impl TickGenerator<f32> for LogTickGenerator {
 
         // The rule of `LogarithmicScale::get_ticks`: the same powers with
         // every maths backend, thinned over the whole range if necessary
-        for value in LogPowers::new(self.base, min, max).thinned(max_ticks.min(32)) {
+        let powers = LogPowers::new(self.base, min, max);
+        let limit = max_ticks.min(32);
+
+        // Minor ticks get the room that the major ticks leave, so that no
+        // major tick is lost when the list is full
+        let mut room = 0;
+        let mut minors = None;
+        if self.include_minor_ticks {
+            room = limit.saturating_sub(powers.thinned(limit).count());
+            minors = Some(powers.multiples(limit));
+        }
+        let mut minors = minors.into_iter().flatten().peekable();
+        let mut push_minor = |ticks: &mut Vec<Tick<f32>, 32>, value: f32| {
+            // A multiple at a limit can repeat the tick before it
+            if room > 0 && ticks.last().is_none_or(|last| last.value < value) {
+                room -= 1;
+                let _ = ticks.push(Tick::minor(value));
+            }
+        };
+
+        for value in powers.thinned(limit) {
+            while let Some(minor) = minors.next_if(|&minor| minor <= value) {
+                if minor < value {
+                    push_minor(&mut ticks, minor);
+                }
+            }
+
             let label = if (1000.0..1.0e11).contains(&value) {
                 let mut label = ((value / 1000.0) as i32).format();
                 let _ = label.push('k');
@@ -628,6 +661,9 @@ impl TickGenerator<f32> for LogTickGenerator {
                 is_major: true,
                 label: Some(label),
             });
+        }
+        for minor in minors {
+            push_minor(&mut ticks, minor);
         }
 
         ticks

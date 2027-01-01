@@ -306,9 +306,9 @@ fn test_log_tick_generator_with_minor_ticks() {
     let generator = LogTickGenerator::new().with_minor_ticks();
     let ticks = generator.generate_ticks(1.0f32, 100.0f32, 20);
 
-    // Should still only generate major ticks for now
-    // (minor tick implementation for log scale could be added later)
-    assert!(ticks.iter().all(|t| t.is_major));
+    // The powers, and minor ticks between them
+    assert!(ticks.iter().any(|t| t.is_major));
+    assert!(ticks.iter().any(|t| !t.is_major));
 }
 
 #[test]
