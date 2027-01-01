@@ -35,6 +35,16 @@ use embedded_graphics::prelude::*;
 /// - bottom: `label_offset + 2` pixels
 /// - top: 7 pixels, for the highest y label
 ///
+/// These hold for centred labels, which all preset styles draw. With
+/// [`TextAlignment::Start`] a label starts at its position and needs up to
+/// `6 * n` pixels to the right of it; with [`TextAlignment::End`] it ends there
+/// and needs them to the left. So for `Start` the right margin is
+/// `label_offset + 6 * n` beside a right y axis and `6 * n` for the last x
+/// label, and for `End` the left margin is `label_offset + 6 * n` beside a left
+/// y axis and `6 * n` for the first x label.
+/// A `Start` label of a left y axis and an `End` label of a right one run
+/// towards the axis, and cross it if they are wider than `label_offset`.
+///
 /// The default margin of 10 pixels is too small for many y labels: with `new`,
 /// it cuts those of two characters or more.
 #[derive(Debug, Clone, Copy)]
@@ -80,7 +90,9 @@ pub struct LabelStyle<C: PixelColor> {
     pub font_size: u32,
     /// Whether to show labels
     pub visible: bool,
-    /// Text alignment. Stored only: labels are always centred.
+    /// Horizontal alignment of the text at the label position, which is
+    /// [`AxisStyle::label_offset`] away from the tick: the text starts there,
+    /// is centred on it (the default) or ends there. The same on all four axes.
     pub alignment: TextAlignment,
     /// Rotation angle in degrees (0, 90, 180, 270). Stored only: labels are
     /// not rotated.
@@ -90,12 +102,12 @@ pub struct LabelStyle<C: PixelColor> {
 /// Text alignment options for labels
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextAlignment {
-    /// Align text to the left/top
+    /// The text begins at the label position
     Start,
-    /// Center text
+    /// The text is centred on the label position
     #[default]
     Center,
-    /// Align text to the right/bottom
+    /// The text ends at the label position
     End,
 }
 
@@ -265,7 +277,7 @@ impl<C: PixelColor> LabelStyle<C> {
         self
     }
 
-    /// Set [`alignment`](Self::alignment), which does not change the drawing
+    /// Set the [`alignment`](Self::alignment) of the text
     pub fn with_alignment(mut self, alignment: TextAlignment) -> Self {
         self.alignment = alignment;
         self

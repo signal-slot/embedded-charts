@@ -1,13 +1,13 @@
 //! Linear axis implementation.
 
 use crate::axes::{
-    style::AxisStyle,
+    style::{AxisStyle, LabelStyle, TextAlignment},
     ticks::LinearTickGenerator,
     traits::{distance, Axis, AxisRenderer, AxisValue},
     AxisConfig, AxisOrientation, AxisPosition,
 };
 use crate::error::ChartResult;
-use crate::render::glyph_fill::ALPHABETIC;
+use crate::render::glyph_fill::{char_count, ALPHABETIC};
 use crate::style::LineStyle;
 use embedded_graphics::{
     draw_target::DrawTarget,
@@ -451,7 +451,10 @@ where
                     }
                     let label = ticks.label(value);
                     let label_pos = self.calculate_label_position(tick_pos);
-                    draw_label_text(label.as_str(), label_pos, self.style.labels.color, target)?;
+                    let LabelStyle {
+                        color, alignment, ..
+                    } = self.style.labels;
+                    draw_label_text(label.as_str(), label_pos, color, alignment, target)?;
                 }
             }
         }
@@ -776,8 +779,15 @@ where
         .map_err(|_| crate::error::ChartError::RenderingError)
 }
 
-/// Draws an axis label, centred on `position`, with `color`.
-fn draw_label_text<C, D>(text: &str, position: Point, color: C, target: &mut D) -> ChartResult<()>
+/// Draws an axis label with `color`: each of its lines starts at `position`, is
+/// centred on it or ends there.
+fn draw_label_text<C, D>(
+    text: &str,
+    position: Point,
+    color: C,
+    alignment: TextAlignment,
+    target: &mut D,
+) -> ChartResult<()>
 where
     C: PixelColor,
     D: DrawTarget<Color = C>,
@@ -800,8 +810,24 @@ where
         return Ok(());
     }
 
-    draw_text(text, position, ALPHABETIC, true, color, target)
-        .map_err(|_| crate::error::ChartError::RenderingError)
+    // Each line is placed here, as `Text` places it, and `draw_text` only
+    // starts it there: it can centre a line but not end one at a position
+    let mut at = position;
+    for line in text.split('\n') {
+        // From the first column of the line to its last
+        let last = (char_count(line) as i32)
+            .saturating_mul(6)
+            .saturating_sub(1);
+        at.x = position.x.saturating_sub(match alignment {
+            TextAlignment::Start => 0,
+            TextAlignment::Center => last / 2,
+            TextAlignment::End => last,
+        });
+        draw_text(line, at, ALPHABETIC, false, color, target)
+            .map_err(|_| crate::error::ChartError::RenderingError)?;
+        at.y = at.y.saturating_add(10);
+    }
+    Ok(())
 }
 
 impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C>
@@ -873,7 +899,7 @@ impl<C: PixelColor + From<embedded_graphics::pixelcolor::Rgb565>> AxisRenderer<C
         // The trait method has no color parameter; `LinearAxis` draws its
         // labels with the color of its `LabelStyle` instead.
         let black = embedded_graphics::pixelcolor::Rgb565::BLACK.into();
-        draw_label_text(text, position, black, target)
+        draw_label_text(text, position, black, TextAlignment::Center, target)
     }
 }
 
