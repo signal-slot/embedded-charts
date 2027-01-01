@@ -401,7 +401,14 @@ pub struct HitResult {
     pub point: Point2D,
     /// Where the point is drawn on screen.
     pub screen_point: Point,
-    /// Squared pixel distance between the query position and `screen_point`.
+    /// Squared pixel distance between the query position and `screen_point`,
+    /// capped at `u32::MAX`.
+    ///
+    /// [`find_nearest_point`] returns `u32::MAX` exactly when the two are
+    /// 65536 pixels or more apart, which needs a `max_distance_px` of at
+    /// least 65536. Two such values therefore do not tell which hit is nearer.
+    /// The search itself compares the uncapped distances, so it still picks
+    /// the nearest point.
     pub distance_sq: u32,
 }
 
