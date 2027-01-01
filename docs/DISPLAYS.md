@@ -37,7 +37,7 @@ screen. `On` and `Off` are `BinaryColor::On` and `BinaryColor::Off`.
 | Line | `.line_color(On)`, `.margins(Margins::all(1))` |
 | Curve | as line, and `.with_grid(GridSystem::new())`. Without axes or a grid a curve chart ignores its margins. The empty grid draws nothing |
 | Scatter | `.point_color(On)`, `.point_size(3)`, `.margins(Margins::all(2))` |
-| Bar | `.colors(&[On])`, `.spacing(1)`, `.bar_width(BarWidth::Percentage(1.0))`, and `Margins::all(1)` in the `ChartConfig` passed to `draw`. The automatic width is at least 5 pixels and drops bars that do not fit |
+| Bar | `.colors(&[On])`, `.spacing(1)`, `.bar_width(BarWidth::Percentage(1.0))`, and `Margins::all(1)` in the `ChartConfig` passed to `draw`. The automatic width is at least 1 pixel and drops only bars that have no room for that |
 | Stacked bar | `.spacing(1)`, `.margins(Margins::all(1))`. Layer colours are `Rgb565`: give neighbours `WHITE` and `BLACK` in turn |
 | Stacked line | `.margins(Margins::all(1))`, layer colours as for stacked bar |
 | Box plot | `.box_color(On)`, `.median_color(Off)`, `.whisker_color(On)`, `.cap_width(3)`, `.margins(Margins::all(1))` |

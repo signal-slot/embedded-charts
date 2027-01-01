@@ -318,7 +318,7 @@ pub enum BarWidth {
     /// Automatic width calculation based on available space and data count.
     ///
     /// Each bar is `(available size - total spacing) / number of bars` pixels
-    /// wide, rounded down, but at least 5 pixels. When that minimum applies,
+    /// wide, rounded down, but at least 1 pixel. When that minimum applies,
     /// not all bars may fit: a bar that crosses the end of the draw area is cut
     /// off there, and bars that start past it are not drawn, nor is their border.
     /// `draw` reports no error for this.
@@ -506,8 +506,9 @@ where
                 (width, (slot - width) / 2, slot)
             }
             BarWidth::Auto => {
-                // Ensure minimum bar width for visibility
-                let width = slot_width.max(5);
+                // At least 1 pixel: a larger minimum would push bars out of
+                // the draw area, where they are cut off.
+                let width = slot_width.max(1);
                 (width, 0, width)
             }
         };

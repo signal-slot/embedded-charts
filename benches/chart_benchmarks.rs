@@ -179,8 +179,7 @@ fn bench_curve_rendering(c: &mut Criterion) {
 /// Benchmark bar chart rendering against the number of bars
 ///
 /// Narrow fixed-width bars in a display-wide viewport, so that all 100 bars
-/// fit: `BarWidth::Auto` keeps bars at least 5 pixels wide and leaves out those
-/// that do not fit.
+/// fit and every count draws bars of the same width, unlike `BarWidth::Auto`.
 fn bench_bar_chart_rendering(c: &mut Criterion) {
     const BAR_WIDTH: u32 = 2;
     let mut group = c.benchmark_group("bar_chart_bar_count");

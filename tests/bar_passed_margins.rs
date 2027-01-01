@@ -230,11 +230,11 @@ fn fixed_and_auto_bars_past_the_draw_area_are_not_drawn() {
         data.push(Point2D::new(i as f32, i as f32)).unwrap();
     }
     // Draw area 40 wide. Fixed: bars 10 wide every 12 pixels. Auto: the slot is
-    // 0, so the 5 pixel minimum applies, every 7 pixels.
+    // 0, so the 1 pixel minimum applies, every 3 pixels: 14 bars start inside.
     let area = Rectangle::new(Point::zero(), Size::new(40, 40));
     for (w, expected) in [
         (BarWidth::Fixed(10), &[10, 10, 10, 4][..]),
-        (BarWidth::Auto, &[5, 5, 5, 5, 5, 5][..]),
+        (BarWidth::Auto, &[1; 14][..]),
     ] {
         let mut fills = Fills::default();
         chart(BarOrientation::Vertical, w, Margins::all(0))
