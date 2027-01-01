@@ -29,6 +29,8 @@ CI_FAILED=0
 
 # check NAME COMMAND...: runs COMMAND (a shell function or a command) in a
 # subshell from the repository root, in a log group, and records PASS or FAIL.
+# Do not call a checked function inside a condition (if, ||, &&): bash then
+# ignores set -e in it, and an early failure passes.
 check() {
     local name=$1
     shift
@@ -153,10 +155,13 @@ ci_find_base() {
 CI_SELF=(scripts/ci/ .github/workflows/gate.yml .github/workflows/nightly.yml)
 
 # changed PATHSPEC...: true when the change touches one of the paths (git
-# pathspecs; 'src/' is everything under src), or when there is no base.
+# pathspecs; 'src/' is everything under src), when there is no base, or when
+# git diff fails (better to run a step than to skip it unseen).
 changed() {
     [ -z "$CI_BASE" ] && return 0
-    [ -n "$(git diff --name-only "$CI_BASE" HEAD -- "$@" "${CI_SELF[@]}")" ]
+    local paths
+    paths=$(git diff --name-only "$CI_BASE" HEAD -- "$@" "${CI_SELF[@]}") || return 0
+    [ -n "$paths" ]
 }
 
 # The esp toolchain the M5Stack boot check pins (was ESP_TOOLCHAIN in
