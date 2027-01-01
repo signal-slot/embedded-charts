@@ -90,9 +90,16 @@ impl<C: PixelColor> AntiAlias<C> {
         Self { background, ..self }
     }
 
+    /// The RGB form of `color`, as a background for
+    /// [`draw_aa_polyline_over`] and [`draw_aa_polyline_max`].
+    #[cfg(feature = "line")]
+    pub(crate) fn rgb(&self, color: C) -> Rgb888 {
+        (self.to_rgb)(color)
+    }
+
     /// `fg` blended over `bg` with coverage `t` in `[0, 1]`, as the
     /// renderers in this module blend edge pixels.
-    #[cfg(any(feature = "line", feature = "pie"))]
+    #[cfg(feature = "pie")]
     pub(crate) fn mix(&self, bg: C, fg: C, t: f32) -> C {
         (self.from_rgb)(blend((self.to_rgb)(bg), (self.to_rgb)(fg), t))
     }
@@ -220,27 +227,58 @@ where
     D: DrawTarget<Color = C>,
     I: IntoIterator<Item = (f32, f32)>,
 {
+    let bg = (aa.to_rgb)(aa.background);
+    draw_aa_polyline_over(points, width, color, aa, |_| bg, target)
+}
+
+/// [`draw_aa_polyline_iter`] over a background that is not the same
+/// everywhere: `background` gives the RGB form of what lies below a pixel
+/// and is asked only for the partially covered ones. The background colour
+/// of `aa` is not used.
+///
+/// `points` is not asked again once it has returned `None`.
+///
+/// Every caller with its own iterator or closure type gets a copy of the
+/// whole renderer (about 2 KB of flash on a Cortex-M0).
+pub(crate) fn draw_aa_polyline_over<C, D, I, B>(
+    points: I,
+    width: f32,
+    color: C,
+    aa: &AntiAlias<C>,
+    mut background: B,
+    target: &mut D,
+) -> Result<(), D::Error>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+    I: IntoIterator<Item = (f32, f32)>,
+    B: FnMut(Point) -> Rgb888,
+{
     let mut points = points.into_iter();
-    let Some(mut a) = points.next() else {
-        return Ok(());
-    };
-    let Some(mut b) = points.next() else {
-        return Ok(());
-    };
     if width == f32::INFINITY {
         return Ok(());
     }
     let half = (width.max(1.0)) * 0.5;
     let pad = half + 1.0;
-    let bg = (aa.to_rgb)(aa.background);
     let fg = (aa.to_rgb)(color);
     let (clip_x0, clip_y0, clip_x1, clip_y1) = clip_box(target.bounding_box());
 
     // Sliding window over the polyline: segment `a`-`b`, with its
     // neighbours `prev`-`a` and `b`-`next` when they exist.
-    let mut prev: Option<(f32, f32)> = None;
-    let mut next = points.next();
+    // The one place that takes a point: with several, the iterator is not
+    // inlined, and code of an iterator that is not needed stays in the
+    // firmware.
+    let mut window: [Option<(f32, f32)>; 3] = [None; 3];
     loop {
+        let next = points.next();
+        let [prev, a, b] = window;
+        window = [a, b, next];
+        let (Some(a), Some(b)) = (a, b) else {
+            if next.is_none() {
+                return Ok(());
+            }
+            continue;
+        };
         let (x0, x1) = clip_range(a.0.min(b.0), a.0.max(b.0), pad, clip_x0, clip_x1);
         let (y0, y1) = clip_range(a.1.min(b.1), a.1.max(b.1), pad, clip_y0, clip_y1);
         // A segment with a non-finite end has no rows to draw.
@@ -285,6 +323,7 @@ where
                 }
                 cov
             };
+            let bg = |px: i32| background(Point::new(px, py));
             let (runs, stretches) = row_calls(x0, x1, cov);
             if stretches <= runs {
                 fill_coverage_spans(py, x0, x1, color, bg, fg, aa, target, cov)?;
@@ -293,40 +332,15 @@ where
             }
         }
 
-        let Some(n) = next else {
+        if next.is_none() {
             return Ok(());
-        };
-        prev = Some(a);
-        a = b;
-        b = n;
-        next = points.next();
+        }
     }
 }
 
 /// Columns of a row that [`draw_aa_polyline_max`] collects at a time.
 #[cfg(feature = "line")]
 const MAX_CHUNK: usize = 64;
-
-/// The coverages [`draw_aa_polyline_max`] is drawing, by the low bits of the
-/// column.
-#[cfg(feature = "line")]
-pub(crate) struct RowCoverage([core::cell::Cell<f32>; MAX_CHUNK]);
-
-#[cfg(feature = "line")]
-impl RowCoverage {
-    pub(crate) fn new() -> Self {
-        Self([const { core::cell::Cell::new(0.0) }; MAX_CHUNK])
-    }
-
-    fn column(&self, px: i32) -> &core::cell::Cell<f32> {
-        &self.0[px as usize % MAX_CHUNK]
-    }
-
-    /// The coverage of a pixel in column `px` of the row being drawn.
-    pub(crate) fn get(&self, px: i32) -> f32 {
-        self.column(px).get()
-    }
-}
 
 /// [`draw_aa_polyline`] for points that lie close together, such as those of
 /// a smoothed curve: every pixel gets the highest coverage of *any* segment,
@@ -338,27 +352,27 @@ impl RowCoverage {
 /// much lower coverage. This one goes row by row instead, holding the
 /// coverage of [`MAX_CHUNK`] columns, and looks at every segment for each.
 ///
-/// `row` is the buffer for those. While `target` is being drawn to, it holds
-/// the coverage of the pixels it is given.
+/// `background` is that of [`draw_aa_polyline_over`], and as there, every
+/// closure type adds a copy of the renderer.
 #[cfg(feature = "line")]
-pub(crate) fn draw_aa_polyline_max<C, D>(
+pub(crate) fn draw_aa_polyline_max<C, D, B>(
     points: &[(f32, f32)],
     width: f32,
     color: C,
     aa: &AntiAlias<C>,
-    row: &RowCoverage,
+    mut background: B,
     target: &mut D,
 ) -> Result<(), D::Error>
 where
     C: PixelColor,
     D: DrawTarget<Color = C>,
+    B: FnMut(Point) -> Rgb888,
 {
     if width == f32::INFINITY {
         return Ok(());
     }
     let half = (width.max(1.0)) * 0.5;
     let pad = half + 1.0;
-    let bg = (aa.to_rgb)(aa.background);
     let fg = (aa.to_rgb)(color);
     let (clip_x0, clip_y0, clip_x1, clip_y1) = clip_box(target.bounding_box());
 
@@ -379,6 +393,9 @@ where
         (top.min(rows.0), bottom.max(rows.1))
     });
 
+    // The coverages of the columns being drawn, by the low bits of the column.
+    let mut row = [0.0f32; MAX_CHUNK];
+    let column = |px: i32| px as usize % MAX_CHUNK;
     for py in top..=bottom {
         let in_row = || segments().filter(move |(_, rows, _)| rows.0 <= py && py <= rows.1);
         let mut from = clip_x0;
@@ -389,22 +406,19 @@ where
             .min()
         {
             let x1 = x0.saturating_add(MAX_CHUNK as i32 - 1).min(clip_x1);
-            row.0.iter().for_each(|coverage| coverage.set(0.0));
+            row.fill(0.0);
             for (columns, _, (a, b)) in in_row() {
                 for px in columns.0.max(x0)..=columns.1.min(x1) {
                     // `max` passes over the NaN of an overflowing distance.
-                    let highest = row.column(px);
-                    highest.set(
-                        highest
-                            .get()
-                            .max(coverage((px as f32, py as f32), a, b, half)),
-                    );
+                    let highest = &mut row[column(px)];
+                    *highest = highest.max(coverage((px as f32, py as f32), a, b, half));
                 }
             }
             // Always spans: a row crosses a dense curve in several places,
             // and the `draw_iter` that `fill_coverage_row` would batch them
             // into costs a window set-up per pixel on many displays.
-            let cov = |px: i32| row.get(px);
+            let cov = |px: i32| row[column(px)];
+            let bg = |px: i32| background(Point::new(px, py));
             fill_coverage_spans(py, x0, x1, color, bg, fg, aa, target, cov)?;
             // At most `i32::MAX`, see `clip_box`.
             from = x1 + 1;
@@ -474,9 +488,19 @@ where
                 // across the hole).
                 let (runs, stretches) = row_calls(x0, x1, |px| at(px, py));
                 if stretches < runs {
-                    fill_coverage_spans(py, x0, x1, color, bg, fg, aa, target, |px| at(px, py))?;
+                    fill_coverage_spans(
+                        py,
+                        x0,
+                        x1,
+                        color,
+                        |_| bg,
+                        fg,
+                        aa,
+                        target,
+                        |px| at(px, py),
+                    )?;
                 } else {
-                    fill_coverage_row(py, x0, x1, color, bg, fg, aa, target, |px| at(px, py))?;
+                    fill_coverage_row(py, x0, x1, color, |_| bg, fg, aa, target, |px| at(px, py))?;
                 }
                 py += 1;
             }
@@ -623,19 +647,19 @@ fn row_calls<F: FnMut(i32) -> f32>(x0: i32, x1: i32, mut cov: F) -> (usize, usiz
 /// ring or a sector). A stretch of only fully covered pixels is sent as
 /// one `fill_solid` in `color`; any other stretch as one `fill_contiguous`
 /// of a one-pixel-high rectangle, fully covered pixels in `color` and
-/// partially covered ones blended from `bg` towards `fg`. That is the
+/// partially covered ones blended from `bg(x)` towards `fg`. That is the
 /// color [`fill_coverage_row`] gives each pixel, in at most as many calls:
 /// an anti-aliased disc row such as partial, full run, partial becomes
 /// one call instead of three. The coverage of each pixel of a mixed
 /// stretch is evaluated twice (to find the stretch, then for its colors),
 /// so no buffer is needed. Expects `cov` never to be NaN.
 #[allow(clippy::too_many_arguments)]
-fn fill_coverage_spans<C, D, F>(
+fn fill_coverage_spans<C, D, B, F>(
     y: i32,
     x0: i32,
     x1: i32,
     color: C,
-    bg: Rgb888,
+    mut bg: B,
     fg: Rgb888,
     aa: &AntiAlias<C>,
     target: &mut D,
@@ -644,6 +668,7 @@ fn fill_coverage_spans<C, D, F>(
 where
     C: PixelColor,
     D: DrawTarget<Color = C>,
+    B: FnMut(i32) -> Rgb888,
     F: FnMut(i32) -> f32,
 {
     let from_rgb = aa.from_rgb;
@@ -674,7 +699,7 @@ where
                 if c >= 1.0 {
                     color
                 } else {
-                    from_rgb(blend(bg, fg, c))
+                    from_rgb(blend(bg(x), fg, c))
                 }
             });
             target.fill_contiguous(&span, colors)?;
@@ -693,17 +718,17 @@ where
 /// Pixels with coverage `<= 0` are skipped. Each run of fully covered
 /// pixels (coverage `>= 1`) is sent as a single `fill_solid` of a
 /// one-pixel-high rectangle in `color`. Partially covered pixels are
-/// blended from `bg` towards `fg` (the RGB forms of the background and of
+/// blended from `bg(x)` towards `fg` (the RGB forms of the background and of
 /// `color`) and sent through `draw_iter`, one call for each stretch of the
 /// row between full runs. Each pixel is written at most once, with the
 /// same color a per-pixel loop would give.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn fill_coverage_row<C, D, F>(
+pub(crate) fn fill_coverage_row<C, D, B, F>(
     y: i32,
     x0: i32,
     x1: i32,
     color: C,
-    bg: Rgb888,
+    mut bg: B,
     fg: Rgb888,
     aa: &AntiAlias<C>,
     target: &mut D,
@@ -712,6 +737,7 @@ pub(crate) fn fill_coverage_row<C, D, F>(
 where
     C: PixelColor,
     D: DrawTarget<Color = C>,
+    B: FnMut(i32) -> Rgb888,
     F: FnMut(i32) -> f32,
 {
     let from_rgb = aa.from_rgb;
@@ -745,7 +771,7 @@ where
                 let x = px;
                 px += 1;
                 if c > 0.0 {
-                    return Some(Pixel(Point::new(x, y), from_rgb(blend(bg, fg, c))));
+                    return Some(Pixel(Point::new(x, y), from_rgb(blend(bg(x), fg, c))));
                 }
             }
             None
