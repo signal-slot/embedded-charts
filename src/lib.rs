@@ -27,7 +27,6 @@
 //! # {
 //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
 //!
 //! let chart = LineChart::builder()
 //!     .line_color(Rgb565::BLUE)
@@ -51,7 +50,6 @@
 //! # #[cfg(feature = "bar")]
 //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
 //!
 //! let chart = BarChart::builder()
 //!     .orientation(BarOrientation::Vertical)
@@ -68,7 +66,6 @@
 //! # #[cfg(feature = "pie")]
 //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
 //!
 //! let chart = PieChart::builder()
 //!     .radius(80)
@@ -85,7 +82,6 @@
 //! # #[cfg(feature = "pie")]
 //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
 //!
 //! // Balanced donut chart (50% inner radius)
 //! let chart = PieChart::builder()
@@ -111,18 +107,26 @@
 //! - Smaller outer radius improves performance on resource-constrained systems
 //!
 //! **Display Size Guidelines:**
-//! - Small displays (≤128px): Use 50% inner radius with 60px outer radius
+//! - Small displays (≤128px): Use 50% inner radius with up to 60px outer radius. A
+//!   radius that does not fit the viewport (below the title's 30 rows, if a title is
+//!   set) is reduced to fit, and the hole shrinks in proportion
 //! - Medium displays (240px): Use 40-60% inner radius with 80px outer radius  
 //! - Large displays (≥480px): Use any ratio with 100px+ outer radius for clarity
 //!
 //! ### Gauge Charts
 //! Semicircle, three-quarter, full-circle, and custom-angle gauges with threshold
-//! zones and a value needle:
+//! zones and a value needle. Gauges need the `gauge` feature, which is not enabled
+//! by default:
+//!
+//! ```toml
+//! [dependencies]
+//! embedded-charts = { version = "0.4", features = ["gauge"] }
+//! ```
+//!
 //! ```rust,no_run
 //! # #[cfg(feature = "gauge")]
 //! # fn test() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::pixelcolor::Rgb565;
 //!
 //! let chart = GaugeChart::builder()
 //!     .gauge_type(GaugeType::Semicircle)
@@ -170,7 +174,14 @@
 //! ## Professional Styling
 //!
 //! ### Themes and Color Palettes
-//! Built-in color themes and palettes:
+//! Built-in color themes and palettes. The palettes need the `color-support`
+//! feature; the themes need no feature:
+//!
+//! ```toml
+//! [dependencies]
+//! embedded-charts = { version = "0.4", features = ["color-support"] }
+//! ```
+//!
 //! ```rust,no_run
 //! # #[cfg(feature = "color-support")]
 //! # {
@@ -215,31 +226,36 @@
 //! # {
 //! use embedded_charts::data::SlidingWindowSeries;
 //! use embedded_charts::prelude::*;
-//! # use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565};
-//! # let mut display: MockDisplay<Rgb565> = MockDisplay::new();
+//!
+//! pub fn draw_window<D>(display: &mut D) -> Result<(), embedded_charts::error::ChartError>
+//! where
+//!     D: DrawTarget<Color = Rgb565>,
+//! {
+//!     // Sliding window for real-time data
+//!     let mut streaming_data: SlidingWindowSeries<Point2D, 100> =
+//!         SlidingWindowSeries::new();
+//!
+//!     // Add data points (automatically removes old ones)
+//!     streaming_data.push(Point2D::new(1.0, 25.0));
+//!     streaming_data.push(Point2D::new(2.0, 27.0));
+//!
+//!     // Copy the window into the series type that charts draw
+//!     let mut series: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
+//!     for point in streaming_data.iter() {
+//!         series.push(point)?;
+//!     }
+//!
+//!     let chart: LineChart<Rgb565> = LineChart::builder().build()?;
+//!     let config: ChartConfig<Rgb565> = ChartConfig::default();
+//!     let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
+//!     chart.draw(&series, &config, viewport, display)?;
+//!     Ok(())
+//! }
+//! # let mut display = embedded_graphics::mock_display::MockDisplay::<Rgb565>::new();
 //! # display.set_allow_overdraw(true);
 //! # display.set_allow_out_of_bounds_drawing(true);
-//!
-//! // Sliding window for real-time data
-//! let mut streaming_data: SlidingWindowSeries<Point2D, 100> =
-//!     SlidingWindowSeries::new();
-//!
-//! // Add data points (automatically removes old ones)
-//! streaming_data.push(Point2D::new(1.0, 25.0));
-//! streaming_data.push(Point2D::new(2.0, 27.0));
-//!
-//! // Copy the window into the series type that charts draw
-//! let mut series: StaticDataSeries<Point2D, 256> = StaticDataSeries::new();
-//! for point in streaming_data.iter() {
-//!     series.push(point)?;
-//! }
-//!
-//! let chart: LineChart<Rgb565> = LineChart::builder().build()?;
-//! let config: ChartConfig<Rgb565> = ChartConfig::default();
-//! let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
-//! chart.draw(&series, &config, viewport, &mut display)?;
+//! # draw_window(&mut display).unwrap();
 //! # }
-//! # Ok::<(), embedded_charts::error::ChartError>(())
 //! ```
 //!
 //! ## System Optimization
@@ -317,9 +333,8 @@
 //! # fn main() {
 //! // In firmware the crate root would start with `#![no_std]`.
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 //!
-//! fn render_sensor_chart<D>(display: &mut D) -> Result<(), embedded_charts::error::ChartError>
+//! pub fn render_sensor_chart<D>(display: &mut D) -> Result<(), embedded_charts::error::ChartError>
 //! where
 //!     D: DrawTarget<Color = Rgb565>,
 //! {
@@ -341,7 +356,7 @@
 //! # let mut display: embedded_graphics::mock_display::MockDisplay<Rgb565> = Default::default();
 //! # display.set_allow_overdraw(true);
 //! # display.set_allow_out_of_bounds_drawing(true);
-//! assert!(render_sensor_chart(&mut display).is_ok());
+//! # assert!(render_sensor_chart(&mut display).is_ok());
 //! # }
 //! # #[cfg(not(all(feature = "line", feature = "floating-point")))]
 //! # fn main() {}
@@ -354,34 +369,39 @@
 //! # #[cfg(all(feature = "line", feature = "floating-point"))]
 //! # fn main() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::prelude::*;
-//! use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 //!
-//! // Create sample data
-//! let temp_data = data_points![(0.0, 22.5), (1.0, 23.1), (2.0, 24.2), (3.0, 23.8)];
-//! let humidity_data = data_points![(0.0, 65.0), (1.0, 68.0), (2.0, 72.0), (3.0, 70.0)];
+//! pub fn draw_two_series<D>(display: &mut D) -> Result<(), embedded_charts::error::ChartError>
+//! where
+//!     D: DrawTarget<Color = Rgb565>,
+//! {
+//!     // Create sample data
+//!     let temp_data = data_points![(0.0, 22.5), (1.0, 23.1), (2.0, 24.2), (3.0, 23.8)];
+//!     let humidity_data = data_points![(0.0, 65.0), (1.0, 68.0), (2.0, 72.0), (3.0, 70.0)];
 //!
-//! // Create multi-series container
-//! let mut multi_series: MultiSeries<Point2D, 8, 256> = MultiSeries::new();
-//! multi_series.add_series(temp_data)?;
-//! multi_series.add_series(humidity_data)?;
+//!     // Create multi-series container
+//!     let mut multi_series: MultiSeries<Point2D, 8, 256> = MultiSeries::new();
+//!     multi_series.add_series(temp_data)?;
+//!     multi_series.add_series(humidity_data)?;
 //!
-//! // Create a simple line chart
-//! let chart = LineChart::builder()
-//!     .line_color(Rgb565::BLUE)
-//!     .build()?;
+//!     // Create a simple line chart
+//!     let chart = LineChart::builder()
+//!         .line_color(Rgb565::BLUE)
+//!         .build()?;
 //!
-//! // Configure the chart
-//! let config: ChartConfig<Rgb565> = ChartConfig::default();
+//!     // Configure the chart
+//!     let config: ChartConfig<Rgb565> = ChartConfig::default();
 //!
-//! // Render to display, one series per draw call
+//!     // Render to display, one series per draw call
+//!     for (series, top) in multi_series.iter_series().zip([0, 32]) {
+//!         let viewport = Rectangle::new(Point::new(0, top), Size::new(64, 32));
+//!         chart.draw(series, &config, viewport, display)?;
+//!     }
+//!     Ok(())
+//! }
 //! # let mut display: embedded_graphics::mock_display::MockDisplay<Rgb565> = Default::default();
 //! # display.set_allow_overdraw(true);
 //! # display.set_allow_out_of_bounds_drawing(true);
-//! for (series, top) in multi_series.iter_series().zip([0, 32]) {
-//!     let viewport = Rectangle::new(Point::new(0, top), Size::new(64, 32));
-//!     chart.draw(series, &config, viewport, &mut display)?;
-//! }
-//! # Ok(())
+//! # draw_two_series(&mut display)
 //! # }
 //! # #[cfg(not(all(feature = "line", feature = "floating-point")))]
 //! # fn main() {}

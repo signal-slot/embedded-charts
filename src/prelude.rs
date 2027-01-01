@@ -61,7 +61,7 @@
 //!
 //! The prelude does not glob `embedded_graphics::prelude`. Code that draws
 //! its own primitives (`.into_styled(..)`, `.bounding_box()`, `.size()`,
-//! `Pixel`) adds `use embedded_graphics::prelude::*;` itself.
+//! `Pixel`) adds `use embedded_charts::embedded_graphics::prelude::*;` itself.
 //!
 //! # Not in the prelude
 //!
@@ -92,7 +92,7 @@
 //! | `MemoryStats` (returned by `UnifiedStreamingBuffer::memory_stats`, feature `animations`) | `crate::data::streaming` |
 //! | The `chart_config!` macro | crate root |
 //! | `heapless::String`, `heapless::Vec` | [`crate::heapless`] |
-//! | The rest of `embedded_graphics::prelude` (`Primitive`, `Dimensions`, `OriginDimensions`, `Pixel`, ...) | `embedded_graphics::prelude` |
+//! | The rest of `embedded_graphics::prelude` (`Primitive`, `Dimensions`, `OriginDimensions`, `Pixel`, ...) | `embedded_charts::embedded_graphics::prelude` |
 //!
 //! The prelude does not re-export `String` or `Vec`, so a glob import of it
 //! leaves the standard (or `alloc`) types in scope.
@@ -400,7 +400,7 @@
 //! ```
 //!
 //! ```rust
-//! use embedded_graphics::prelude::{OriginDimensions, Primitive};
+//! use embedded_charts::embedded_graphics::prelude::{OriginDimensions, Primitive};
 //! ```
 //!
 //! # Quick Start Examples
@@ -428,29 +428,32 @@
 //! ```rust
 //! # #[cfg(feature = "line")]
 //! # {
-//! # fn test() -> Result<(), embedded_charts::error::ChartError> {
 //! use embedded_charts::chart_config;
 //! use embedded_charts::prelude::*;
 //!
+//! pub fn draw_styled<D>(display: &mut D) -> Result<(), embedded_charts::error::ChartError>
+//! where
+//!     D: DrawTarget<Color = Rgb565>,
+//! {
+//!     let data = data_points![(0.0, 10.0), (1.0, 20.0), (2.0, 15.0)];
+//!     let chart = LineChart::builder()
+//!         .line_color(Rgb565::CSS_STEEL_BLUE)
+//!         .line_width(2)
+//!         .with_markers(MarkerStyle::default())
+//!         .build()?;
+//!
+//!     let config = chart_config! {
+//!         background: Rgb565::WHITE,
+//!         margins: Margins::all(10),
+//!     };
+//!     let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
+//!     chart.draw(&data, &config, viewport, display)?;
+//!     Ok(())
+//! }
 //! # let mut display = embedded_graphics::mock_display::MockDisplay::<Rgb565>::new();
 //! # display.set_allow_overdraw(true);
 //! # display.set_allow_out_of_bounds_drawing(true);
-//! let data = data_points![(0.0, 10.0), (1.0, 20.0), (2.0, 15.0)];
-//! let chart = LineChart::builder()
-//!     .line_color(Rgb565::CSS_STEEL_BLUE)
-//!     .line_width(2)
-//!     .with_markers(MarkerStyle::default())
-//!     .build()?;
-//!
-//! let config = chart_config! {
-//!     background: Rgb565::WHITE,
-//!     margins: Margins::all(10),
-//! };
-//! let viewport = Rectangle::new(Point::zero(), Size::new(64, 64));
-//! chart.draw(&data, &config, viewport, &mut display)?;
-//! # Ok(())
-//! # }
-//! # test().unwrap();
+//! # draw_styled(&mut display).unwrap();
 //! # }
 //! ```
 //!
@@ -593,7 +596,7 @@ macro_rules! data_points {
 ///
 /// - `title`: only `PieChart` draws it.
 /// - `grid`: sets `ChartConfig::show_grid`, which no chart reads, so it draws
-///   no grid. Line and curve builders take a grid with `with_grid`.
+///   no grid. Line, curve and scatter builders take a grid with `with_grid`.
 ///
 /// # Panics
 ///
