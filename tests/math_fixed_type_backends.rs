@@ -324,30 +324,21 @@ mod i16f16 {
             .map(I16F16::from_bits)
     }
 
-    /// Where `ln` starts to leave [`LOG`]; see the ignored test below.
-    const LN_WITHIN: f64 = 60.0;
-
     #[test]
-    fn log10_of_positive_values_and_ln_of_small_ones() {
+    fn log10_of_positive_values() {
         for b in backends() {
-            let (mut ln, mut log10) = (Worst::default(), Worst::default());
+            let mut log10 = Worst::default();
             for x in positive() {
                 let t = exact(x);
-                if t <= LN_WITHIN {
-                    ln.add(b.math.ln(x), t.ln(), LOG, || format!("ln({t})"));
-                }
                 log10.add(b.math.log10(x), t.ln() / LN_10, LOG, || {
                     format!("log10({t})")
                 });
             }
-            ln.check(b.name, "ln up to 60");
             log10.check(b.name, "log10");
         }
     }
 
     #[test]
-    #[ignore = "ln of I16F16 is off by up to 1.15e-4 above about 63, e.g. \
-                ln(32340.736877441406) = 10.38397216796875, should be 10.384082918"]
     fn ln_over_the_whole_range() {
         for b in backends() {
             let mut worst = Worst::default();
