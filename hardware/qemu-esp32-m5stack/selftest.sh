@@ -7,10 +7,8 @@
 # Logs: the host reference of this commit, unchanged (must pass) and edited.
 # Serial session: a stand-in for QEMU that prints those logs, or stops, so no
 # emulator is needed for these cases.
-# Build: check.sh without the patch, in the real QEMU, must fail because READY
-# is missing while the firmware has the start-up fault; if it passes, the crate
-# was fixed and the case is reported as SKIP. --no-build leaves this case out
-# (no esp toolchain or QEMU needed then).
+# Build: check.sh on the committed firmware, in the real QEMU, must pass.
+# --no-build leaves this case out (no esp toolchain or QEMU needed then).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -109,6 +107,8 @@ grep -v '^READY ' "$tmp/good" | sed 's/$/\r/' >"$tmp/reply"
 grep -v '^END' "$tmp/reply" >"$tmp/reply-cut"
 : >"$tmp/silent"
 printf 'PANIC src/main.rs:1\r\n' >"$tmp/boot-panic"
+# A start that hangs before main: the bootloader's last line and nothing more.
+printf 'I (1) boot: Loaded app from partition at offset 0x10000\r\n' >"$tmp/boot-hang"
 
 # session <boot file> <reply file> [<exit early>]
 session() {
@@ -119,27 +119,18 @@ session() {
 expect "session passes" 0 '^PASS' session boot reply
 expect "timeout before READY" 1 'timeout: nothing after 3s' session silent reply
 expect "no READY in a session" 1 '^FAIL: READY is missing' session silent reply
+expect "hang before main" 1 '^FAIL: READY is missing' session boot-hang reply
 expect "timeout before END" 1 'timeout: nothing after 3s' session boot reply-cut
 expect "no END in a session" 1 '^FAIL: END is missing' session boot silent
 expect "PANIC at boot" 1 '^FAIL: PANIC' session boot-panic reply
 expect "QEMU ends early" 1 'QEMU ended early' session silent reply early
 
-# ----------------------------------------------------------- unpatched build
+# ------------------------------------------------------------ committed build
 
 if [ "$build_case" = 1 ]; then
-    rc=0
-    "$check" >"$tmp/out" 2>&1 || rc=$?
-    if [ "$rc" = 1 ] && grep -q '^FAIL: READY is missing' "$tmp/out"; then
-        echo "ok   unpatched firmware: READY is missing"
-    elif [ "$rc" = 0 ]; then
-        echo "SKIP unpatched firmware starts: the crate or toolchain no longer has the fault"
-    else
-        echo "FAIL unpatched firmware: exit $rc, expected 'READY is missing' or a pass"
-        sed 's/^/     | /' "$tmp/out"
-        failures=$((failures + 1))
-    fi
+    expect "committed firmware passes" 0 '^PASS' "$check"
 else
-    echo "SKIP unpatched firmware (--no-build)"
+    echo "SKIP committed firmware (--no-build)"
 fi
 
 if [ "$failures" != 0 ]; then
