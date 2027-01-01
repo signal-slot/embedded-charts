@@ -1082,7 +1082,9 @@ fn cordic_sin_cos(angle: i64) -> (fixed::types::I16F16, fixed::types::I16F16) {
 ///   0, and `atan2(±0, x)` of a negative `x` is +π. It uses no CORDIC.
 /// - `to_radians` and `to_degrees` are within 1.5 units in the last place
 ///   (measured 0.63 and 1.42).
-/// - NaN in gives NaN out.
+/// - NaN in gives NaN out, except for `min` and `max`, which return their
+///   second argument if either argument is NaN: a NaN first argument is
+///   dropped, a NaN second argument is returned.
 #[cfg(feature = "cordic-math")]
 impl MathBackend<f32> for CordicBackend {
     #[inline]
