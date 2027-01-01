@@ -98,38 +98,38 @@ The data and builders are those of `tests/stack-usage-charts/src/main.rs`.
 
 Floating-point backend, rustc 1.101.0 (4fe83d837 2026-12-22), QEMU 8.2.2
 (Debian 1:8.2.2+ds-0ubuntu1.20). "Before" is the library at `4f19db0`, with
-this crate copied into it; "now" is the library at `9f964bd`. A second run gave
-the same figures for every row.
+this crate copied into it; "now" is the library at `d4ef7525`. A second run gave
+the same figures for every row of "now".
 
 | Scene | Before: instructions | fills | pixels | Now: instructions | fills | pixels |
 |---|---:|---:|---:|---:|---:|---:|
-| `gauge` | 1,976,850 | 71 | 0 | 1,141,250 | 71 | 0 |
-| `gauge3extra` | 2,998,450 | 77 | 0 | 2,147,850 | 77 | 0 |
-| `scatter32` | 53,550 | 96 | 0 | 53,500 | 96 | 0 |
+| `gauge` | 1,976,850 | 71 | 0 | 1,153,950 | 71 | 0 |
+| `gauge3extra` | 2,998,450 | 77 | 0 | 1,740,650 | 77 | 0 |
+| `scatter32` | 53,550 | 96 | 0 | 68,100 | 96 | 0 |
 | `stackedbar3x6` | 13,450 | 18 | 0 | 13,450 | 18 | 0 |
-| `stackedline3x16` | 698,800 | 853 | 910 | 698,800 | 853 | 910 |
-| `curve16` | 650,800 | 0 | 349 | 654,150 | 0 | 349 |
-| `heatmap8x4` | 17,050 | 32 | 0 | 13,850 | 32 | 0 |
-| `boxplot5` | 17,050 | 30 | 0 | 17,050 | 30 | 0 |
-| `errorbars8` | 28,600 | 24 | 0 | 28,600 | 24 | 0 |
-| `legend3` | 8,700 | 3 | 41 | 10,850 | 19 | 0 |
-| `lineaxesgridlegend` | 207,550 | 22 | 613 | 197,150 | 142 | 364 |
-| `dashboard2x2` | 1,632,750 | 141 | 66 | 1,075,250 | 141 | 66 |
+| `stackedline3x16` | 698,800 | 853 | 910 | 818,600 | 853 | 910 |
+| `curve16` | 650,800 | 0 | 349 | 740,850 | 0 | 349 |
+| `heatmap8x4` | 17,050 | 32 | 0 | 13,400 | 32 | 0 |
+| `boxplot5` | 17,050 | 30 | 0 | 14,650 | 30 | 0 |
+| `errorbars8` | 28,600 | 24 | 0 | 23,350 | 24 | 0 |
+| `legend3` | 8,700 | 3 | 41 | 4,650 | 19 | 0 |
+| `lineaxesgridlegend` | 207,550 | 22 | 613 | 186,900 | 142 | 364 |
+| `dashboard2x2` | 1,632,750 | 141 | 66 | 1,113,300 | 141 | 66 |
 
 The `legend3` and `lineaxesgridlegend` rows changed calls because labels are now
-drawn as solid fills. For `legend3` that means more instructions in this target,
-where a pixel costs almost nothing; on a display it is the transfers that count.
+drawn as solid fills. In this target a pixel costs almost nothing; on a display it
+is the transfers that count.
 
 ### Every backend, now
 
-Instructions at `9f964bd`. The rows not listed differ between backends by at
+Instructions at `d4ef7525`. The rows not listed differ between backends by at
 most one tick.
 
 | Scene | floating-point | fixed-point | integer-math | cordic-math | libm-math |
 |---|---:|---:|---:|---:|---:|
-| `gauge` | 1,141,250 | 981,550 | 1,549,700 | 1,119,200 | 1,225,800 |
-| `gauge3extra` | 2,147,850 | 1,803,950 | 3,343,600 | 2,437,650 | 2,373,700 |
-| `dashboard2x2` | 1,075,250 | 913,650 | 1,477,800 | 1,062,400 | 1,153,900 |
+| `gauge` | 1,153,950 | 989,400 | 1,019,200 | 1,130,350 | 1,238,600 |
+| `gauge3extra` | 1,740,650 | 1,490,600 | 1,533,450 | 1,699,900 | 1,864,400 |
+| `dashboard2x2` | 1,113,300 | 946,750 | 972,600 | 1,099,050 | 1,192,000 |
 
 The gauge's fill calls also differ: 71 / 77 (floating-point), 72 / 76
 (fixed-point), 72 / 78 (integer-math and libm-math) and 64 / 66 (cordic-math)
@@ -138,7 +138,7 @@ for `gauge` / `gauge3extra`.
 ### ARMv6-M
 
 `scripts/instr_count.sh --target thumbv6m-none-eabi`, floating-point backend,
-library at `ed76f99`, rustc 1.101.0, QEMU 8.2.2 (`mps2-an385`, Cortex-M3
+library at `d4ef7525`, rustc 1.101.0, QEMU 8.2.2 (`mps2-an385`, Cortex-M3
 model). Emulated instruction counts, not time on a board. The ARMv8-M column is
 a run of the default target on the same commit; fill calls and `draw_iter`
 pixels are the same for both targets in every row. No limits are stored for
@@ -146,18 +146,18 @@ ARMv6-M.
 
 | Scene | ARMv6-M instructions | ARMv8-M instructions | Ratio |
 |---|---:|---:|---:|
-| `gauge` | 1,627,760 | 1,141,250 | 1.43 |
-| `gauge3extra` | 3,184,880 | 2,147,850 | 1.48 |
-| `scatter32` | 75,240 | 53,500 | 1.41 |
+| `gauge` | 1,655,400 | 1,153,950 | 1.43 |
+| `gauge3extra` | 2,499,720 | 1,740,650 | 1.44 |
+| `scatter32` | 92,960 | 68,100 | 1.37 |
 | `stackedbar3x6` | 18,440 | 13,450 | 1.37 |
-| `stackedline3x16` | 1,201,160 | 698,800 | 1.72 |
-| `curve16` | 1,147,720 | 718,500 | 1.60 |
-| `heatmap8x4` | 20,680 | 13,850 | 1.49 |
-| `boxplot5` | 21,960 | 16,100 | 1.36 |
-| `errorbars8` | 32,640 | 23,500 | 1.39 |
-| `legend3` | 9,640 | 8,200 | 1.18 |
-| `lineaxesgridlegend` | 290,040 | 204,750 | 1.42 |
-| `dashboard2x2` | 1,565,600 | 1,082,950 | 1.45 |
+| `stackedline3x16` | 1,347,480 | 818,600 | 1.65 |
+| `curve16` | 1,163,400 | 740,850 | 1.57 |
+| `heatmap8x4` | 17,400 | 13,400 | 1.30 |
+| `boxplot5` | 20,200 | 14,650 | 1.38 |
+| `errorbars8` | 32,720 | 23,350 | 1.40 |
+| `legend3` | 5,920 | 4,650 | 1.27 |
+| `lineaxesgridlegend` | 252,720 | 186,900 | 1.35 |
+| `dashboard2x2` | 1,612,680 | 1,113,300 | 1.45 |
 
 ### Against the earlier studies
 

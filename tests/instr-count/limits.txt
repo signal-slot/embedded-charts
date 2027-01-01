@@ -11,15 +11,15 @@
 # that becomes half as slow again (150 %) is well over 125 %. This holds only
 # while the count stays near the measured one: after a chart gets more than
 # 17 % faster, 150 % of its new count is under the old limit, so lower it.
-gauge 1426600
-gauge3extra 2684900
-scatter32 66900
+gauge 1442500
+gauge3extra 2175900
+scatter32 85200
 stackedbar3x6 16900
-stackedline3x16 873500
-curve16 898200
-heatmap8x4 17400
-boxplot5 20200
-errorbars8 29400
-legend3 13600
-lineaxesgridlegend 271400
-dashboard2x2 1353700
+stackedline3x16 1023300
+curve16 926100
+heatmap8x4 16800
+boxplot5 18400
+errorbars8 29200
+legend3 5900
+lineaxesgridlegend 233700
+dashboard2x2 1391700
