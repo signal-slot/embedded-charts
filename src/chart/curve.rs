@@ -35,6 +35,24 @@ use embedded_graphics::{draw_target::DrawTarget, prelude::*, primitives::Rectang
 /// [`ChartError::MemoryFull`] and draws nothing: use fewer subdivisions or
 /// downsample the data.
 ///
+/// # Missing Values
+///
+/// A point whose x or y is NaN or infinite is a gap, as in a [`LineChart`].
+/// Each run of finite points between the gaps is interpolated on its own, as
+/// if it were the whole series, so a gap changes nothing further away:
+///
+/// - the gap has no marker and does not count for the automatic range;
+/// - there is no segment on either side of it, and the area fill stops before
+///   it and starts again after it;
+/// - a run of two points is a straight segment. A run of one point has no
+///   curve, only its marker;
+/// - a closed curve with a gap anywhere is not closed: every run is open.
+///
+/// The limit above counts all data points as if they were finite, so it does
+/// not depend on where the gaps are. [`Chart::draw`] returns
+/// [`DataError::InsufficientData`](crate::error::DataError::InsufficientData),
+/// as [`ChartError::DataError`], and draws nothing if no point is finite.
+///
 /// # Margins
 ///
 /// The curve, its markers, the axes and the grid are placed with the margins
@@ -299,7 +317,7 @@ where
         )
     } else {
         // The limit: a longer curve fails here with `MemoryFull`.
-        draw_sized::<256, PLAIN, C, D>(
+        draw_sized::<CURVE_LIMIT, PLAIN, C, D>(
             base,
             interpolation_type,
             subdivisions,
@@ -315,6 +333,9 @@ where
 
 /// Curves of up to this many interpolated points take half the stack for them.
 const SHORT_CURVE: usize = 128;
+
+/// The most points an interpolated curve may have.
+const CURVE_LIMIT: usize = 256;
 
 /// How many points [`InterpolationIter`] yields for two or more `points`:
 /// `max(subdivisions, 1)` for every segment and the end point. Saturates.
@@ -468,8 +489,9 @@ where
 /// `points` and `config` into `out`, one at a time, without its 4 KiB result
 /// buffer.
 ///
-/// Both collect the same iterator, so the points are bit-identical. Fails with
-/// `MemoryFull` as soon as `out` is full.
+/// Both collect the same iterator, so the points are bit-identical, as long as
+/// all of `points` are finite; see [`for_each_interpolated`] for gaps. Fails
+/// with `MemoryFull` as soon as `out` is full.
 fn interpolate_into<const N: usize>(
     points: &[Point2D],
     config: &InterpolationConfig,
@@ -487,6 +509,12 @@ fn interpolate_into<const N: usize>(
 
 /// Hand the interpolated points to `push` until it fails.
 ///
+/// Points that are not finite are gaps: each run of finite points between them
+/// is interpolated on its own, as an open curve, and one NaN point per gap
+/// point separates the runs, so that the drawing code does not join them. A
+/// run of one point is that point. This never gives more points than a series
+/// without gaps would, but that series has to fit into [`CURVE_LIMIT`].
+///
 /// Neither generic nor given a reference to the settings, so that there is one
 /// copy for every size of the series, in which the compiler leaves out the
 /// interpolation types that no chart of a program uses.
@@ -499,14 +527,34 @@ fn for_each_interpolated(
     closed: bool,
     push: &mut dyn FnMut(Point2D) -> ChartResult<()>,
 ) -> ChartResult<()> {
-    let config = InterpolationConfig {
+    let mut config = InterpolationConfig {
         interpolation_type,
         subdivisions,
         tension,
         closed,
     };
-    for point in InterpolationIter::for_any_type(points, &config)? {
-        push(point)?;
+    let is_gap = |p: &Point2D| !(p.x.is_finite() && p.y.is_finite());
+    if points.iter().any(is_gap) {
+        // The limit must not depend on where the gaps are.
+        if interpolated_len(points, &config) > CURVE_LIMIT {
+            return Err(ChartError::MemoryFull);
+        }
+        // No curve is closed across a gap.
+        config.closed = false;
+    }
+    for (i, run) in points.split(is_gap).enumerate() {
+        if i > 0 {
+            push(Point2D::new(f32::NAN, f32::NAN))?;
+        }
+        match run {
+            [] => {}
+            [point] => push(*point)?,
+            _ => {
+                for point in InterpolationIter::for_any_type(run, &config)? {
+                    push(point)?;
+                }
+            }
+        }
     }
     Ok(())
 }
