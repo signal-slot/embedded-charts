@@ -26,8 +26,8 @@ use embedded_graphics::{
 ///
 /// `0xA0` (MY | MV) is Waveshare's `Rotation_90_D`: landscape, 320x240.
 /// Landscape turned by 180 degrees is `0x60` (MX | MV), Waveshare's
-/// `Rotation_270_D`. Mirrored images: toggle MX (left-right) or MY
-/// (top-bottom). Portrait (`0x00` or `0xC0`) also makes the target 240x320
+/// `Rotation_270_D`. Mirrored images, with MV set: toggle MY (left-right)
+/// or MX (top-bottom). Portrait (`0x00` or `0xC0`) also makes the target 240x320
 /// (the size follows MV), but the chart layout expects 320x240.
 pub const MADCTL: u8 = 0xA0;
 

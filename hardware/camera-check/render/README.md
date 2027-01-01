@@ -33,10 +33,10 @@ of every pixel drawn, in draw order; for `k_*` the result bits, hashed with
 **not** the checksum the board reports, and it is not comparable with it: the
 board's `fnv` for `line`, `bar` and `pie` is chart-bench's draw-stream
 checksum (the `draw=` of `std` / `run kind=...`), and for `k_*` a hash of the
-kernel results on the board's platform. For example (host runs on 2026-12-20)
-render's `line` fnv is `cb6eab4e` while the reference example's `draw=` for
+kernel results on the board's platform. For example (host runs at commit
+`12df362c`) render's `line` fnv is `8915f7c0` while the reference example's `draw=` for
 `line` is `ebb77cfe`; `bar` and `pie` differ too. Do not compare the two —
-see "Checksums" in [`../README.md`](../README.md#checksums). The fnv has one use:
+see "Two checksums" in [`../README.md`](../README.md#two-checksums). The fnv has one use:
 it names render's own reference image, so you can tell that the PNG a camera
 compare used is the frame render just wrote, and that render is stable across
 runs.
@@ -68,13 +68,14 @@ Writes `boot.png`, `line.png`, `bar.png`, `pie.png` (320x240). The charts are
 drawn as `hardware/frdm-mcxa153` draws them for a `RUN` line (a cleared
 `FrameBuffer`, `draw_scenario(&FRDM_MCXA153, &FRDM_MCXA153.standard[s], fb)`)
 and laid out with `frdm_shield::draw_frame(panel, fb, "<scn>")`; boot is
-`frdm_shield::draw_boot`. Prints:
+`frdm_shield::draw_boot`. Prints (at commit `12df362c`; chart code changes often,
+so other commits can print other values):
 
 ```
 REF scn=boot fnv=ecc8a122 file=<dir>/boot.png
 REF scn=line fnv=874a2b61 fb=0072c9ca lit=371 file=<dir>/line.png
 REF scn=bar fnv=9668ce09 fb=e7dd3be0 lit=2244 file=<dir>/bar.png
-REF scn=pie fnv=842ff378 fb=1d158da2 lit=1521 file=<dir>/pie.png
+REF scn=pie fnv=5aa5e979 fb=0a974213 lit=1522 file=<dir>/pie.png
 ```
 
 - `fb` and `lit` are chart-bench's `FrameBuffer::fnv` / `lit`: what the
@@ -88,8 +89,8 @@ REF scn=pie fnv=842ff378 fb=1d158da2 lit=1521 file=<dir>/pie.png
   firmware could get the same value by wrapping its display target in
   `chart_bench::HashTarget` around the same `frdm_shield` call. The board
   does not print it today: it names render's own shield reference image, and
-  the board's `RUN` line and label strip carry `fb=` instead (see "Checksums"
-  in [`../README.md`](../README.md#checksums)).
+  the board's `RUN` line and label strip carry `fb=` instead (see "Two checksums"
+  in [`../README.md`](../README.md#two-checksums)).
 
 Only `line`, `bar` and `pie` have shield references; the `k_*` scenarios draw
 no chart frame worth a picture.
