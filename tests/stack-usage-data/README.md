@@ -130,8 +130,10 @@ run on QEMU `mps2-an505` (Cortex-M33). The free stack is painted with
 Painting measures the stack the run used, not a static bound.
 
 RAM in `memory.x` is 256 KiB (the chart harness has 64 KiB) so that a path
-far above the board's 24 KiB, such as the pipeline with eight
-`StreamingDataSource<256>` slots inline, is measured instead of crashing.
+far above the board's 24 KiB is measured instead of crashing: `pipeline`, with
+its eight `StreamingDataSource<256>` slots inline, needed 33400 B in the
+Baseline below. No scenario is above 24 KiB now; `pipeline` is still the
+largest, at 18536 B (rustc 1.101.0, QEMU 8.2.2).
 
 All scenarios run from one image. They do not share a scenario function
 except the eight aggregation rows, so adding a scenario should not move the

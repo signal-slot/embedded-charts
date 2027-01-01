@@ -186,8 +186,10 @@ fi
 log "Building tests/stack-usage-data (release, $TARGET)..."
 # The crate has no .cargo/config.toml: the target is passed here and the
 # linker script (-Tlink.x) comes from its build.rs. Build from inside the
-# crate so its own Cargo.lock and [workspace] are used.
-(cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" >&2)
+# crate so its own Cargo.lock and [workspace] are used. --target-dir overrides
+# CARGO_TARGET_DIR, so that the image is where ELF points.
+(cd "$CRATE" && cargo build --release --locked --quiet --target "$TARGET" \
+    --target-dir "$CRATE/target" >&2)
 ELF="$CRATE/target/$TARGET/release/stack-usage-data"
 
 find_qemu
@@ -237,7 +239,7 @@ describe() {
         hittest256) echo "find_nearest_point over StaticDataSeries<Point2D, 256>, 16 queries, full and zoomed" ;;
         zoompan) echo "DataViewport zoom, zoom_at_screen, pan, pan_screen, data_to_screen, screen_to_data, reset" ;;
         streamnew16) echo "StreamingDataSource<16>::new (by value)" ;;
-        pipelineadd16) echo "StreamingDataPipeline<Point2D, 16>::add_source (one 16-point source moved in by value), source read back via source_mut" ;;
+        pipelineadd16) echo "StreamingDataPipeline<Point2D, 16>::add_source (one source of capacity 16 holding 8 points, moved in by value), source read back via source_mut" ;;
         pipelineaddwith16) echo "StreamingDataPipeline<Point2D, 16>::add_source_with (source built in place), fed and read back via source_mut" ;;
         sortbyx256) echo "StaticDataSeries<IntPoint, 256>::sort_by_x, 256 points in descending order" ;;
         multiaddseries) echo "MultiSeries<Point2D, 4, 256>::push_series, 3 series filled in place" ;;
