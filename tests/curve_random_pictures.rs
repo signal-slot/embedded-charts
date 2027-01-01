@@ -6,7 +6,8 @@
 //! 1. the data is interpolated with the public
 //!    [`CurveInterpolator`](embedded_charts::math::interpolation::CurveInterpolator)
 //!    and the configuration of the curve chart (a single point is taken as it
-//!    is);
+//!    is). With a NaN or infinite point, each run of finite points is
+//!    interpolated on its own and open, with a NaN point between the runs;
 //! 2. a `LineChart` with the same style, grid and axes draws those points into
 //!    a target clipped to the viewport, without markers;
 //! 3. the markers belong to the data points, not to the interpolated ones, so
@@ -454,6 +455,35 @@ impl Case {
         }
     }
 
+    /// The curve of points with gaps: see the file header.
+    fn gapped_curve(&self) -> ChartResult<Series> {
+        let config = self.interpolation();
+        // The limit counts every point, as if all of them were finite.
+        let n = self.points.len();
+        let ring = self.closed && !(n > 2 && self.points[0] == self.points[n - 1]);
+        let segments = n - 1 + usize::from(ring);
+        let steps = config.subdivisions.max(1) as usize;
+        if segments.saturating_mul(steps).saturating_add(1) > CAPACITY {
+            return Err(ChartError::MemoryFull);
+        }
+        let mut curve = Series::new();
+        let open = config.with_closed(false);
+        for (i, run) in self.points.split(|p| !is_finite(p)).enumerate() {
+            let run: Vec<Point2D> = run.iter().map(|&(x, y)| Point2D::new(x, y)).collect();
+            if i > 0 {
+                curve.push(Point2D::new(f32::NAN, f32::NAN)).unwrap();
+            }
+            let points = match run.len() {
+                0 | 1 => run,
+                _ => CurveInterpolator::interpolate(&run, &open)?.to_vec(),
+            };
+            for point in points {
+                curve.push(point).unwrap();
+            }
+        }
+        Ok(curve)
+    }
+
     /// The reference picture: see the file header.
     fn reference(&self, frame: &mut Frame) -> ChartResult<()> {
         if self.points.is_empty() {
@@ -462,6 +492,8 @@ impl Case {
         let data = self.series();
         let curve = if self.points.len() == 1 {
             data.clone()
+        } else if !self.points.iter().all(is_finite) {
+            self.gapped_curve()?
         } else {
             // Past 512 points the interpolator fails; past 256 the chart.
             let points = CurveInterpolator::interpolate(data.as_slice(), &self.interpolation())?;
@@ -558,6 +590,10 @@ impl Case {
         }
         Ok(())
     }
+}
+
+fn is_finite(point: &(f32, f32)) -> bool {
+    point.0.is_finite() && point.1.is_finite()
 }
 
 /// A display somewhat larger than the viewport.
