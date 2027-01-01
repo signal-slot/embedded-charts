@@ -302,10 +302,10 @@ pub enum BarWidth {
     /// takes this share of its slot, rounded down, and is centred in it. For
     /// example, 0.8 means each bar uses 80% of its slot, leaving 20% empty.
     ///
-    /// Values are clamped to `0.0..=1.0`; 0.0 and NaN draw no bar. A share
-    /// above 0 is at least 1 pixel wide. If the slot would be less than 1
-    /// pixel, bars are 1 pixel wide with the spacing between them, and those
-    /// past the end of the draw area are not drawn.
+    /// Values are clamped to `0.0..=1.0`; 0.0 and NaN draw no bar and no
+    /// border. A share above 0 is at least 1 pixel wide. If the slot would be
+    /// less than 1 pixel, bars are 1 pixel wide with the spacing between them,
+    /// and those past the end of the draw area are not drawn.
     ///
     /// # Examples
     ///
@@ -494,15 +494,16 @@ where
             BarWidth::Fixed(width) => (width, 0, width),
             BarWidth::Percentage(pct) => {
                 let share = pct.clamp(0.0, 1.0);
+                // 0 and NaN: no bar, so no border either, which would be
+                // stroked as a line around a bar of no width.
+                if share.is_nan() || share <= 0.0 {
+                    return Ok(());
+                }
                 // A share above zero is at least one pixel wide, and then the
                 // slot is too: bars with no whole pixel to share follow each
                 // other and are clipped at the end of the draw area.
-                let (min_width, slot) = if share > 0.0 {
-                    (1, slot_width.max(1))
-                } else {
-                    (0, slot_width)
-                };
-                let width = ((slot as f32 * share) as u32).max(min_width).min(slot);
+                let slot = slot_width.max(1);
+                let width = ((slot as f32 * share) as u32).max(1).min(slot);
                 (width, (slot - width) / 2, slot)
             }
             BarWidth::Auto => {
