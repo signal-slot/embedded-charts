@@ -129,7 +129,7 @@
 //! assert!(render(LineChart::builder().build()?, true)? == plain);
 //!
 //! let grid = GridBuilder::new()
-//!     .horizontal_linear(GridSpacing::DataUnits(2.0))
+//!     .horizontal_linear(GridSpacing::Pixels(10))
 //!     .build();
 //! let with_grid = LineChart::builder().with_grid(grid).build()?;
 //! assert!(render(with_grid, false)? != plain);
