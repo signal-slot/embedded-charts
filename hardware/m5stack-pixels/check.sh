@@ -15,7 +15,7 @@
 # stopped by SIGHUP, SIGINT or SIGTERM.
 #
 # Environment (optional):
-#   PIXEL_TRACE  keep the trace (about 45 MB) in this file. Without it the trace
+#   PIXEL_TRACE  keep the trace (about 120 MB) in this file. Without it the trace
 #                is written below TMPDIR (or, without TMPDIR, the cargo target
 #                directory) and removed at the end. A name with `%` is refused:
 #                QEMU would write to another file.
