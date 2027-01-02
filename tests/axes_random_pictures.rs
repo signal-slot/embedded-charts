@@ -413,21 +413,57 @@ impl AxisCase {
     }
 }
 
+/// All ticks an axis draws, in order: those of `generate_ticks`, and the minor
+/// ones for which its list of 32 has no room, worked out here in `f64`.
+fn all_ticks<V: AxisValue>(case: &AxisCase, axis: &LinearAxis<V, Rgb565>) -> Vec<Tick<V>> {
+    let listed = axis
+        .tick_generator()
+        .generate_ticks(axis.min(), axis.max(), 32);
+    let value = |tick: &Tick<V>| f64::from(tick.value.to_f32());
+    let majors: Vec<f64> = listed.iter().filter(|t| t.is_major).map(value).collect();
+    let (Some(ratio), [first, second, ..]) = (case.minor, majors.as_slice()) else {
+        return listed.into_iter().collect();
+    };
+    if listed.len() < 32 {
+        return listed.into_iter().collect();
+    }
+    let step = (second - first) / (ratio as f64 + 1.0);
+    let steps = |limit: V| (f64::from(limit.to_f32()) - first) / step;
+    let (low, high) = (steps(axis.min()) - 0.01, steps(axis.max()) + 0.01);
+    (low.ceil() as i64..=high.floor() as i64)
+        .map(|number| {
+            let wanted = first + number as f64 * step;
+            let listed = listed
+                .iter()
+                .find(|t| (value(t) - wanted).abs() < step / 8.0);
+            listed
+                .cloned()
+                .unwrap_or_else(|| Tick::minor(V::from_f32(wanted as f32)))
+        })
+        .collect()
+}
+
 /// The ticks, each with its pixels from that of `min`, or `None` for a case the
-/// documentation leaves open.
+/// documentation leaves open. With a limit, those of a list of that length,
+/// otherwise all that the axis draws.
 fn place_ticks<V: AxisValue>(
     case: &AxisCase,
     axis: &LinearAxis<V, Rgb565>,
-    limit: usize,
+    limit: Option<usize>,
     context: &str,
 ) -> Option<Vec<(Tick<V>, i32)>> {
     let (min, max) = (axis.min().to_f32(), axis.max().to_f32());
     if max <= min {
         return None;
     }
-    let ticks = axis
-        .tick_generator()
-        .generate_ticks(axis.min(), axis.max(), limit);
+    let ticks = match limit {
+        Some(limit) => axis
+            .tick_generator()
+            .generate_ticks(axis.min(), axis.max(), limit)
+            .into_iter()
+            .collect(),
+        None => all_ticks(case, axis),
+    };
     let mut placed = Vec::new();
     for tick in ticks {
         let value = tick.value.to_f32();
@@ -660,8 +696,8 @@ fn check_axis<V: AxisValue>(seed: u64, case: &AxisCase, other: Rectangle) -> boo
     let _named = Named(seed, case);
     let axis = case.build::<V>();
     let (Some(ticks), Some(grid_ticks)) = (
-        place_ticks(case, &axis, 50, &context),
-        place_ticks(case, &axis, 20, &context),
+        place_ticks(case, &axis, None, &context),
+        place_ticks(case, &axis, Some(20), &context),
     ) else {
         return false;
     };
@@ -1034,7 +1070,7 @@ fn tick_lines(
         offset: 0,
         grid: None,
     };
-    let ticks = place_ticks(&case, &range.axis(orientation), 32, context)?;
+    let ticks = place_ticks(&case, &range.axis(orientation), Some(32), context)?;
     Some(
         ticks
             .into_iter()

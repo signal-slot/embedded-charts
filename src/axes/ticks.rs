@@ -33,6 +33,11 @@ impl LinearTickGenerator {
 
     /// Enable minor ticks with the specified ratio
     ///
+    /// They divide the whole axis, also the parts before the first and after
+    /// the last major tick. If a list from
+    /// [`generate_ticks`](TickGenerator::generate_ticks) has no room for all of
+    /// them, it starts at the first major tick and ends early.
+    ///
     /// # Arguments
     /// * `ratio` - Number of minor ticks between major ticks, clamped to 1..=10
     pub fn with_minor_ticks(mut self, ratio: usize) -> Self {
@@ -79,7 +84,8 @@ impl LinearTickGenerator {
     /// The draw paths of [`crate::axes::LinearAxis`] use this so that no
     /// `heapless::Vec<Tick<T>, 32>` (about 1 KiB on a 32-bit target) sits on
     /// the stack while drawing. [`LinearTicks::label`] gives a major tick's
-    /// label.
+    /// label. Without that buffer `max_ticks` may be more than 32; at most 32
+    /// of the ticks are major ones.
     pub(crate) fn ticks<T: AxisValue>(&self, min: T, max: T, max_ticks: usize) -> LinearTicks<T> {
         let cap = max_ticks.min(32);
         let all_majors = MajorTicks::new(min, max, self.preferred_count);
@@ -95,8 +101,10 @@ impl LinearTickGenerator {
         let minors = if self.include_minor_ticks {
             MinorTicks::new(
                 all_majors.clone(),
+                min,
+                max,
                 self.minor_tick_ratio,
-                cap.saturating_sub(kept_majors).min(32),
+                max_ticks.saturating_sub(kept_majors),
             )
         } else {
             None
@@ -113,6 +121,18 @@ impl LinearTickGenerator {
             number: 0,
             digits,
         }
+    }
+
+    /// The ticks of a list of at most `max_ticks` and at most 32 ticks. If not
+    /// all fit, those before the first major tick do not take the places of
+    /// those after it.
+    fn listed_ticks<T: AxisValue>(&self, min: T, max: T, max_ticks: usize) -> LinearTicks<T> {
+        let max_ticks = max_ticks.min(32);
+        let mut ticks = self.ticks(min, max, max_ticks);
+        if self.include_minor_ticks && self.ticks(min, max, usize::MAX).nth(max_ticks).is_some() {
+            ticks.skip_first_minors();
+        }
+        ticks
     }
 }
 
@@ -335,39 +355,73 @@ impl<T: AxisValue> Iterator for MajorTicks<T> {
     }
 }
 
-/// Minor tick values between consecutive major ticks, produced lazily.
+/// Minor tick values between the major ticks, before the first and after the
+/// last one, produced lazily.
 #[derive(Debug, Clone)]
 struct MinorTicks<T> {
-    /// Remaining major ticks; `tick2` is the end of the current window.
+    /// The major ticks after `next_tick`
     majors: MajorTicks<T>,
-    tick1: T,
-    tick2: T,
-    /// The last value produced in the current window, or `tick1`
-    last: T,
-    /// Next minor index within the window (1..=ratio)
-    index: usize,
-    ratio: usize,
+    /// The major tick the minor ticks are counted from
+    tick: T,
+    /// The major tick that ends the current window, `None` after the last one
+    next_tick: Option<T>,
+    /// The last value produced in the current window, or the major tick that
+    /// starts it; `None` before the first minor tick of the axis
+    last: Option<T>,
+    /// Number of the next minor tick, counted from `tick`: `-ratio..=-1`
+    /// before the first major tick, `1..=ratio` after each one
+    index: i32,
+    ratio: i32,
     minor_step: f32,
+    min: T,
+    max: T,
     /// How many more minor ticks may be produced
     remaining: usize,
 }
 
 impl<T: AxisValue> MinorTicks<T> {
-    fn new(mut majors: MajorTicks<T>, ratio: usize, limit: usize) -> Option<Self> {
-        let (tick1, _) = majors.next()?;
-        let (tick2, _) = majors.next()?;
+    fn new(mut majors: MajorTicks<T>, min: T, max: T, ratio: usize, limit: usize) -> Option<Self> {
+        let (tick, _) = majors.next()?;
+        let (second, _) = majors.clone().next()?;
         // The step between the first two major ticks sets the minor step
-        let major_step = distance(tick1, tick2);
+        let major_step = distance(tick, second);
         Some(Self {
             majors,
-            tick1,
-            tick2,
-            last: tick1,
-            index: 1,
-            ratio,
+            tick,
+            next_tick: Some(tick),
+            last: None,
+            index: -(ratio as i32),
+            ratio: ratio as i32,
             minor_step: major_step / (ratio + 1) as f32,
+            min,
+            max,
             remaining: limit,
         })
+    }
+
+    /// `value` as a `T`, or `None` if it lies outside the axis, which only a
+    /// tick at one of the two ends can. A sum that passes a limit only by its
+    /// rounding is that limit: 0.8 + 0.1 on an axis that ends at 0.9.
+    fn fitted(&self, value: f32) -> Option<T> {
+        let limit = if self.last.is_none() {
+            self.min
+        } else if self.next_tick.is_none() {
+            self.max
+        } else {
+            return Some(T::from_f32(value));
+        };
+        let outside = if self.last.is_none() {
+            limit.to_f32() - value
+        } else {
+            value - limit.to_f32()
+        };
+        if outside > self.minor_step * 0.01 {
+            None
+        } else if outside > 0.0 {
+            Some(limit)
+        } else {
+            Some(T::from_f32(value))
+        }
     }
 }
 
@@ -376,28 +430,36 @@ impl<T: AxisValue> Iterator for MinorTicks<T> {
 
     fn next(&mut self) -> Option<T> {
         while self.remaining > 0 {
-            if self.index > self.ratio {
-                // Move to the next pair of major ticks
-                let (next, _) = self.majors.next()?;
-                self.tick1 = self.tick2;
-                self.tick2 = next;
-                self.last = self.tick1;
+            if self.index == 0 || self.index > self.ratio {
+                // Move to the window after the next major tick
+                self.tick = self.next_tick?;
+                self.next_tick = self.majors.next().map(|(tick, _)| tick);
+                self.last = Some(self.tick);
                 self.index = 1;
             }
             let offset = self.minor_step * self.index as f32;
             self.index += 1;
 
-            // Only a value of `T` that lies between the two major ticks and
+            let value = match self.tick.whole_value() {
+                Some(whole) => whole
+                    .checked_add(floor_f32(offset + 0.5) as i32)
+                    .and_then(T::from_whole_value),
+                None => self.fitted(self.tick.to_f32() + offset),
+            };
+            // Only a value of `T` on the axis, before the next major tick and
             // after the last minor tick: rounding to `T` can make a minor
             // tick equal to its neighbour (0.4 and 0.8 on an `i32` axis)
-            let value = match self.tick1.whole_value() {
-                Some(whole) => {
-                    T::from_whole_value(whole.saturating_add(floor_f32(offset + 0.5) as i32))?
-                }
-                None => T::from_f32(self.tick1.to_f32() + offset),
+            let Some(value) = value else {
+                // After the last major tick, no other minor tick fits either
+                self.next_tick?;
+                continue;
             };
-            if value > self.last && value < self.tick2 {
-                self.last = value;
+            let after = self.last.map_or(value >= self.min, |last| value > last);
+            let before = self
+                .next_tick
+                .map_or(value <= self.max, |next| value < next);
+            if after && before {
+                self.last = Some(value);
                 self.remaining -= 1;
                 return Some(value);
             }
@@ -424,6 +486,16 @@ pub(crate) struct LinearTicks<T> {
 }
 
 impl<T: AxisValue> LinearTicks<T> {
+    /// Leave out the minor ticks before the first major one, for others.
+    fn skip_first_minors(&mut self) {
+        if let (Some((major, _)), Some(minors)) = (self.next_major, &mut self.minors) {
+            while self.next_minor.is_some_and(|minor| minor < major) {
+                minors.remaining += 1;
+                self.next_minor = minors.next();
+            }
+        }
+    }
+
     /// Label of the major tick `value`, which `next` has just returned.
     pub(crate) fn label(&self, value: T) -> heapless::String<16> {
         match self.digits {
@@ -460,7 +532,7 @@ impl<T: AxisValue> Iterator for LinearTicks<T> {
 impl<T: AxisValue> TickGenerator<T> for LinearTickGenerator {
     fn generate_ticks(&self, min: T, max: T, max_ticks: usize) -> Vec<Tick<T>, 32> {
         let mut all_ticks = Vec::new();
-        let mut ticks = self.ticks(min, max, max_ticks);
+        let mut ticks = self.listed_ticks(min, max, max_ticks);
         while let Some((value, is_major)) = ticks.next() {
             let tick = if is_major {
                 Tick::major(value, ticks.label(value).as_str())
@@ -482,7 +554,7 @@ impl<T: AxisValue> TickGenerator<T> for LinearTickGenerator {
 
     /// Without formatting any label.
     fn __tick_values(&self, min: T, max: T, max_ticks: usize) -> impl Iterator<Item = (T, bool)> {
-        self.ticks(min, max, max_ticks)
+        self.listed_ticks(min, max, max_ticks)
     }
 }
 

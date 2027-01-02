@@ -282,29 +282,17 @@ fn ascend_inside<T: Copy + PartialOrd + Debug>(
     }
 }
 
-/// Every minor tick has a major tick on both sides, differs from both and has
-/// no label. Minor ticks appear only when asked for.
-fn minor_between_major<T: Copy + PartialOrd + Debug>(
-    case: &Case<T>,
-    ticks: &[Tick<T>],
-) -> Result<(), String> {
-    for (index, tick) in ticks.iter().enumerate() {
-        if tick.is_major {
-            continue;
-        }
-        let before = ticks[..index].iter().rev().find(|other| other.is_major);
-        let after = ticks[index + 1..].iter().find(|other| other.is_major);
-        let between = matches!(
-            (before, after),
-            (Some(low), Some(high)) if low.value < tick.value && tick.value < high.value
-        );
-        if case.minor == 0 || tick.label.is_some() || !between {
-            return Err(format!(
-                "minor tick {:?} in {:?}",
-                tick.value,
-                values(ticks)
-            ));
-        }
+/// Minor ticks have no label. They lie between two major ticks, or before the
+/// first or after the last one: there at most as many as between two.
+fn minor_beside_major<T: Copy + Debug>(case: &Case<T>, ticks: &[Tick<T>]) -> Result<(), String> {
+    let majors = ticks.iter().filter(|tick| tick.is_major).count();
+    let runs = ticks.split(|tick| tick.is_major);
+    let longest = runs.map(<[_]>::len).max().unwrap_or(0);
+    let labelled = ticks
+        .iter()
+        .any(|tick| !tick.is_major && tick.label.is_some());
+    if labelled || longest > case.minor || (longest > 0 && majors < 2) {
+        return Err(format!("minor ticks in {:?}", values(ticks)));
     }
     Ok(())
 }
@@ -374,8 +362,8 @@ fn f32_ticks_ascend_inside_the_limits() {
 }
 
 #[test]
-fn f32_minor_ticks_lie_between_major_ticks() {
-    check(2, any_f32, f32_ticks, minor_between_major);
+fn f32_minor_ticks_lie_beside_major_ticks() {
+    check(2, any_f32, f32_ticks, minor_beside_major);
 }
 
 #[test]
@@ -399,8 +387,8 @@ fn i32_ticks_ascend_inside_the_limits() {
 }
 
 #[test]
-fn i32_minor_ticks_lie_between_major_ticks() {
-    check(7, any_i32, i32_ticks, minor_between_major);
+fn i32_minor_ticks_lie_beside_major_ticks() {
+    check(7, any_i32, i32_ticks, minor_beside_major);
 }
 
 #[test]
