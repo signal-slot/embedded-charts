@@ -213,7 +213,7 @@ restore
 
 # Both give the same checksums as the unchanged firmware: only the times of the
 # emulator show them. The check reads those only without an ELF.
-expect switch-no-effect 1 '^FAIL: kernel times: k_line native none \(us=[0-9]+\) is not 5 % below k_line - tft '
+expect switch-no-effect 1 '^FAIL: kernel times: k_line native none \(us=[0-9]+\) is within 0\.5 % of k_line - tft '
 plant "$switches" 's/^                (Rend::Tft, _) => shapes_tft(s, &mut hash),/                (Rend::Tft, _) => shapes_platform::<ESP32Platform>(s, \&mut hash),/'
 run_check switch-no-effect bash "$check"
 restore
