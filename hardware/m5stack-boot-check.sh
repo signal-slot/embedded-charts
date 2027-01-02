@@ -290,6 +290,10 @@ kernel_commands=()
 if [ $# -eq 0 ]; then
     mapfile -t kernel_commands <"$kernels/commands.txt"
 fi
+# -icount shift=7 counts 128 ns of virtual time per instruction. The ROM and the
+# bootloader wait in virtual time, so a smaller shift makes the start cost more
+# host instructions: with shift=3, READY took 6 to 18 s on 4 idle CPUs (with
+# shift=7, 2 to 3 s), more than the self-test's BOOT_TIMEOUT.
 # The outer timeout stops QEMU even if this script is killed with SIGKILL.
 # 23 is the most `send` commands below outside the loop over kernel_commands,
 # those of run_twice and the other loops included.
@@ -299,7 +303,7 @@ timeout --kill-after=5 $((boot_timeout + commands * answer_timeout + 30)) \
     -drive "file=$tmp/flash.bin,if=mtd,format=raw" \
     -drive "file=$tmp/efuse.bin,if=none,format=raw,id=efuse" \
     -global driver=nvram.esp32.efuse,property=drive,value=efuse \
-    -serial stdio -monitor none -icount shift=3 \
+    -serial stdio -monitor none -icount shift=7 \
     ${trace_args[@]+"${trace_args[@]}"} \
     <"$tmp/in" >"$tmp/serial.log" 2>&1 3>&- &
 qemu_pid=$!
@@ -531,11 +535,14 @@ if [ $# -eq 0 ]; then
     fi
     # Equal checksums cannot show which code ran or what was timed. us= follows
     # the instruction count here (-icount): compare the lowest of each variant.
-    # These are emulator instruction counts, not speeds of a board. The margin of
-    # the k_rect rule is small (generic is about 2.3 % below native, the rule asks
-    # for 1 %), so an intended change of a kernel or of the toolchain may need new
-    # rules. k_line native and generic run the same number of instructions, so
-    # these rules cannot tell those two apart.
+    # These are emulator instruction counts, not speeds of a board. Only a
+    # difference is asked for, not which variant is lower: that moves with how
+    # the compiler inlines (a change of the library turned math from 21 % above
+    # k_line native into 2 % below it). The same code gives the same us= to
+    # within 1, so 0.5 % tells it apart. The margins are small (about 1.8 % for
+    # k_line and 2.3 % for k_rect), so an intended change of a kernel or of the
+    # toolchain may need new rules. k_line native and generic run the same
+    # number of instructions, so these rules cannot tell those two apart.
     report=$(tr -d '\r' <"$tmp/all-kernels.log" | awk '
         $1 == "RUN" && $2 ~ /^scn=k_/ {
             split("", f)
@@ -543,16 +550,18 @@ if [ $# -eq 0 ]; then
             k = f["scn"] " " f["platform"] " " f["renderer"]
             if (!(k in low) || f["us"] + 0 < low[k]) low[k] = f["us"] + 0
         }
-        function faster(a, b, percent) {
-            if (!(low[a] * (100 + percent) < low[b] * 100))
-                print a " (us=" low[a] ") is not " percent " % below " b " (us=" low[b] ")"
+        function differ(a, b,    d) {
+            d = low[a] - low[b]
+            if (d < 0) d = -d
+            if (!(d * 200 > low[b]))
+                print a " (us=" low[a] ") is within 0.5 % of " b " (us=" low[b] ")"
         }
         END {
             for (k in low) if (low[k] < 100) print k ": us=" low[k] ", the kernel was not timed"
-            faster("k_line native none", "k_line - tft", 5)
-            faster("k_line native none", "k_line math none", 5)
-            faster("k_line generic none", "k_line math none", 5)
-            faster("k_rect generic none", "k_rect native none", 1)
+            differ("k_line native none", "k_line - tft")
+            differ("k_line native none", "k_line math none")
+            differ("k_line generic none", "k_line math none")
+            differ("k_rect generic none", "k_rect native none")
         }') || wrong "the kernel times cannot be read"
     [ -z "$report" ] || wrong "kernel times: $report"
     kernel_result='; 17 kernel variants match the host values'
