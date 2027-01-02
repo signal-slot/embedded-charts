@@ -661,7 +661,14 @@ where
             }
         };
 
-        let value_f32 = min_f32 + normalized * (max_f32 - min_f32);
+        let range = max_f32 - min_f32;
+        let value_f32 = if range.is_finite() {
+            min_f32 + normalized * range
+        } else {
+            // The limits are more than f32::MAX apart: halve them first
+            let min = min_f32 / 2.0;
+            (min + normalized * (max_f32 / 2.0 - min)) * 2.0
+        };
         T::from_f32(value_f32)
     }
 
