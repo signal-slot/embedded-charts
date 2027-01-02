@@ -16,17 +16,21 @@
 #
 # Environment: LOG=<file> saves the emulator's output, QEMU=<program> replaces
 # qemu-system-arm, QEMU_TIMEOUT=<seconds> is the longest wait for READY or for
-# one answer (default 20).
+# one answer (a whole number above 0, default 20). A CARGO_TARGET_DIR, relative
+# to the caller, gets one subdirectory per checkout. CARGO_PROFILE_* and
+# rustflags from the caller are not used. The log is limited to 1 MiB.
 #
 # Exit status: 0 everything matches; 1 a wrong value, a missing or extra run,
-# ERR, PANIC, HARDFAULT, no answer, or a build or QEMU failure; 2 a tool is
-# missing, or wrong usage. 130 or 143 if interrupted.
+# ERR, PANIC, HARDFAULT, no answer, too much output, or a build or QEMU failure;
+# 2 a tool is missing, QEMU is older than 6.0, or wrong usage. 129, 130 or 143
+# if stopped by SIGHUP, SIGINT or SIGTERM.
 #
-# Needs: python3 (3.7 or newer), qemu-system-arm, cargo and, to build, the Rust
-# target thumbv8m.main-none-eabi. --compare needs only cargo.
+# Needs: python3 (3.7 or newer), qemu-system-arm 6.0 or later, timeout, cargo
+# and, to build, the Rust target thumbv8m.main-none-eabi and python3 3.11 or
+# later. --compare needs only cargo.
 set -euo pipefail
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 crate=$here/../frdm-mcxa153
 target=thumbv8m.main-none-eabi
 runs=25
@@ -151,6 +155,21 @@ compare_all() {
     return "$status"
 }
 
+# In a shared target directory, another checkout can replace the ELF or the host
+# reference before it is used. So each checkout gets its own directory there. A
+# relative CARGO_TARGET_DIR is relative to the caller.
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    command -v cksum >/dev/null || missing cksum
+    case $CARGO_TARGET_DIR in /*) ;; *) CARGO_TARGET_DIR=$PWD/$CARGO_TARGET_DIR ;; esac
+    checkout=$(printf %s "$here" | cksum)
+    export CARGO_TARGET_DIR=$CARGO_TARGET_DIR/qemu-frdm-real-${checkout%% *}
+fi
+# Newer cargo can keep intermediate files elsewhere, shared between checkouts.
+export CARGO_BUILD_BUILD_DIR=${CARGO_TARGET_DIR:-$crate/target}
+# The caller's profile settings must not change what is built.
+for var in "${!CARGO_PROFILE_@}"; do unset "$var"; done
+export CARGO_INCREMENTAL=0
+
 if [ "${1-}" = --compare ]; then
     if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
         usage
@@ -164,15 +183,41 @@ fi
 case ${1-} in -*) usage ;; esac
 
 qemu=${QEMU:-qemu-system-arm}
-for tool in "${CARGO:-cargo}" python3 "$qemu"; do
+# Bytes; `ulimit -f` below counts KiB.
+log_limit=$((1024 * 1024))
+
+if ! [[ ${QEMU_TIMEOUT:-20} =~ ^0*[1-9][0-9]*$ ]]; then
+    echo "real-elf-check.sh: QEMU_TIMEOUT must be a whole number of seconds above 0" >&2
+    exit 2
+fi
+for tool in "${CARGO:-cargo}" python3 timeout "$qemu"; do
     command -v "$tool" >/dev/null || missing "$tool"
 done
 python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 7))' ||
     missing "python3 3.7 or newer"
 
+# Before 6.0, QEMU does not take the firmware's accesses to the DWT registers:
+# it hard-faults at its start. An unreadable version is left to the run.
+qemu_version=$(timeout -k 5 5 "$qemu" --version 2>/dev/null </dev/null) || qemu_version=
+if [[ $qemu_version =~ ^QEMU\ emulator\ version\ (([0-9]+)\.[0-9.]+) ]] &&
+    [ "${BASH_REMATCH[2]}" -lt 6 ]; then
+    echo "real-elf-check.sh: $qemu is QEMU ${BASH_REMATCH[1]}, 6.0 or later is needed" >&2
+    exit 2
+fi
+
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-# Without these, bash goes on after a client that handled the signal itself.
+# Stops the client, which stops its emulator, and removes the temporary files.
+# shellcheck disable=SC2317,SC2329 # called by the EXIT trap
+cleanup() {
+    local pid
+    for pid in $(jobs -p); do
+        kill "$pid" 2>/dev/null || true
+    done
+    wait
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+# A signal must end the run with a failure, also while a child handles it.
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -191,10 +236,20 @@ else
         missing "Rust target $target (rustup target add $target)"
     echo "== build hardware/frdm-mcxa153 (release, $target)"
     target_dir=${CARGO_TARGET_DIR:-target}
-    # The unset variables would replace the crate's rustflags.
+    # The build gets the rustflags of the crate's .cargo/config.toml and no
+    # others: CARGO_ENCODED_RUSTFLAGS replaces every other variable and config
+    # file, including a parent directory's and the user's.
+    python3 -I -c 'import tomllib' 2>/dev/null || missing "python3 3.11 or newer"
+    rustflags=$(python3 -I -c '
+import sys, tomllib
+with open(sys.argv[1], "rb") as file:
+    flags = tomllib.load(file)["target"][sys.argv[2]]["rustflags"]
+print("\x1f".join(flags), end="")
+' "$crate/.cargo/config.toml" "$target") ||
+        fail "cannot read the rustflags of .cargo/config.toml"
     (
         cd "$crate"
-        unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_THUMBV8M_MAIN_NONE_EABI_RUSTFLAGS
+        export CARGO_ENCODED_RUSTFLAGS=$rustflags
         "${CARGO:-cargo}" build --quiet --release --locked --target "$target" \
             --target-dir "$target_dir"
     ) || fail "build failed"
@@ -217,7 +272,22 @@ log=${LOG:-$tmp/log}
 
 echo "== QEMU mps2-an505, cortex-m33, FPU and DSP off"
 rc=0
-QEMU=$qemu python3 -I "$here/real-elf-client.py" "$elf" "${commands[@]}" >"$log" || rc=$?
+# In the background, so that a signal interrupts `wait` and cleanup stops it.
+# ulimit: firmware that prints without end would otherwise fill the disk. With
+# SIGXFSZ ignored, writes past the limit fail instead of dumping core.
+(
+    trap '' XFSZ
+    ulimit -f $((log_limit / 1024))
+    export QEMU=$qemu
+    exec python3 -I "$here/real-elf-client.py" "$elf" "${commands[@]}" >"$log"
+) &
+wait "$!" || rc=$?
+# Not compared: going through that much output takes far longer than the run.
+if [ -f "$log" ] && [ "$(wc -c <"$log")" -ge "$log_limit" ]; then
+    head -c 2000 "$log"
+    echo
+    fail "the emulator printed 1 MiB or more"
+fi
 cat "$log"
 case $rc in
 0) ;;

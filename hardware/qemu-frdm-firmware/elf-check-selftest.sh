@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Proves that elf-check.sh rejects a bad image: builds the firmware, then
-# patches bytes or renames a section in copies of its ELF.
+# patches bytes or renames a section in copies of its ELF. It also shows that
+# the caller's profile and rustflags variables do not change the build.
 #
+# Usage: elf-check-selftest.sh
 # Exit codes: 0 pass, 1 the check did not behave as expected, 2 a tool or file
 # is missing.
 set -euo pipefail
@@ -25,6 +27,25 @@ bash "$check" || {
     echo "selftest: FAIL: elf-check.sh does not pass on the firmware" >&2
     exit "$status"
 }
+
+# The caller's settings do not change the image.
+cp "$elf" "$work/clean.elf"
+# same NAME VARIABLE=VALUE: the check with it builds the same image.
+same() {
+    local status=0
+    env "$2" bash "$check" >"$work/out" 2>&1 || status=$?
+    echo "--- $1: exit $status"
+    if [ "$status" -ne 0 ] || ! cmp -s "$work/clean.elf" "$elf"; then
+        cat "$work/out"
+        echo "selftest: FAIL: $1: $2 changes the build" >&2
+        exit 1
+    fi
+}
+same "caller's profile" CARGO_PROFILE_RELEASE_OPT_LEVEL=3
+same "caller's RUSTFLAGS" "RUSTFLAGS=-C opt-level=1"
+same "caller's encoded rustflags" CARGO_ENCODED_RUSTFLAGS=-Copt-level=1
+same "caller's target rustflags" \
+    "CARGO_TARGET_THUMBV8M_MAIN_NONE_EABI_RUSTFLAGS=-C opt-level=1"
 
 # Index and file offset of .vector_table, and the section header table offset.
 read -r index offset < <(readelf -S -W "$elf" |

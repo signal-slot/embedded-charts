@@ -5,6 +5,7 @@
 #
 # Usage: elf-check.sh [ELF]
 #   Without an argument it builds the firmware in ../frdm-mcxa153 and checks it.
+#   The build does not use CARGO_PROFILE_* or rustflags variables of the caller.
 # Exit codes: 0 pass, 1 a check or the build failed, 2 a tool or file is missing.
 set -euo pipefail
 export LC_ALL=C
@@ -23,7 +24,14 @@ else
     # Build from inside the crate: its .cargo/config.toml only applies there.
     # --target-dir keeps a CARGO_TARGET_DIR from the environment from leaving
     # an older ELF at the path checked below.
-    (cd "$crate" && cargo build --release --locked --target-dir target) || {
+    # Without these, the caller's settings would change what is built.
+    (
+        cd "$crate"
+        for var in "${!CARGO_PROFILE_@}"; do unset "$var"; done
+        unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_THUMBV8M_MAIN_NONE_EABI_RUSTFLAGS
+        export CARGO_INCREMENTAL=0
+        cargo build --release --locked --target-dir target
+    ) || {
         echo "elf-check: FAIL: the firmware build failed" >&2
         exit 1
     }
