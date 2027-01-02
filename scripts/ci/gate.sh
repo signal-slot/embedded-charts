@@ -259,6 +259,21 @@ frdm_emulator() {
     done
 }
 
+# The FRDM shield driver's pixels against the host picture
+# (hardware/qemu-frdm-shield-pixels/), with that check's self-test, and the
+# firmware's SysTick wrap counting (hardware/cycle-counter-patch/). A pass is
+# not an on-board result.
+frdm_shield_and_cycle_counter() {
+    need_pkgs qemu-system-arm shellcheck python3
+    export CARGO_INCREMENTAL=0
+    shellcheck hardware/qemu-frdm-shield-pixels/*.sh hardware/cycle-counter-patch/*.sh
+    local script
+    for script in qemu-frdm-shield-pixels/check qemu-frdm-shield-pixels/check-selftest cycle-counter-patch/check; do
+        echo "--- $script.sh"
+        bash "hardware/$script.sh"
+    done
+}
+
 # security.yml security-audit and cargo-deny (the licence report moved to
 # the nightly: it is a report and failed nothing)
 security_audit() {
@@ -375,6 +390,12 @@ if changed hardware/qemu-frdm-firmware/ hardware/frdm-mcxa153/ hardware/chart-be
     check "FRDM firmware in QEMU and its ELF (qemu-frdm-firmware)" frdm_emulator
 else
     skip "FRDM firmware in QEMU and its ELF (qemu-frdm-firmware)" "no change to its paths"
+fi
+if changed hardware/qemu-frdm-shield-pixels/ hardware/cycle-counter-patch/ hardware/frdm-mcxa153/ hardware/frdm-shield/ \
+    hardware/chart-bench/ hardware/camera-check/render/ scripts/hardware_check.sh src/ Cargo.toml; then
+    check "FRDM shield pixels and cycle counter in QEMU" frdm_shield_and_cycle_counter
+else
+    skip "FRDM shield pixels and cycle counter in QEMU" "no change to its paths"
 fi
 if changed Cargo.toml Cargo.lock deny.toml; then
     check "security audit (security.yml)" security_audit
