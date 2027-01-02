@@ -137,6 +137,26 @@ mod gauge {
         data::{point::Point2D, series::StaticDataSeries},
     };
 
+    /// [`super::check`], without the fill bound in a build without a math
+    /// backend: there the gauge draws the exact ring, which takes more fills
+    /// (`gauge_backends_draw_calls.rs` pins them).
+    #[track_caller]
+    fn check(name: &str, r: &Recorder, colors: &[Rgb565], max_fills: usize) {
+        let backend = cfg!(any(
+            feature = "floating-point",
+            feature = "libm-math",
+            feature = "fixed-point",
+            feature = "cordic-math",
+            feature = "integer-math"
+        ));
+        super::check(
+            name,
+            r,
+            colors,
+            if backend { max_fills } else { usize::MAX },
+        );
+    }
+
     const NEEDLE: Rgb565 = Rgb565::MAGENTA;
     const BACKGROUND: Rgb565 = Rgb565::WHITE;
     /// Background arc and hub of the default style.
