@@ -75,8 +75,8 @@ bash tests/no-std-run/guide-blocks/check.sh "$copy"
 ## The patches
 
 The files below are held by other work, so the corrections are kept here, one
-patch per file. They are made against `b0995fb`, the one for
-`docs/STACK_DATA_PATHS.md` against `efd7eef`, and do not depend on each other:
+patch per file. `README.md.patch` is made against `8381eab`, the ones for
+`examples/` against `b0995fb`. They do not depend on each other:
 
 ```sh
 git apply tests/no-std-run/guide-blocks/patches/*.patch
@@ -87,24 +87,11 @@ not apply.
 
 | File | Correction |
 |---|---|
-| `README.md` | Stand-ins replace `println!`. The feature list has `no_std` active instead of `std`. The installation manifest says that its default features need `std`. The two animation blocks name the `animations` feature. New flash sizes. |
-| `src/lib.rs` | Names the features `gauge` and `color-support`, and says that 0.4.0 from crates.io also needs `no_std` on bare metal. Drop that note at the next release. |
+| `README.md` | Stand-ins replace `println!`. The feature list has `no_std` active instead of `std`. The installation manifest says that its default features need `std`. The chart animation and data streaming examples name the `animations` feature. |
 | `examples/simple_{line,bar,pie}_chart.rs` | Say that they are host programs. |
 | `examples/memory_report.rs` | The "1KB budget" becomes 2KB. |
-| `docs/STACK_DATA_PATHS.md` | New stack figures. |
 
-### Where the numbers come from
-
-All runs with rustc 1.100.1 and QEMU 8.2.2, the stack figures at `efd7eef` and the
-rest at `b0995fb`. Nothing was measured on a board.
-
-| Changed numbers | Command |
-|---|---|
-| `README.md`, link-time size table: 16008 → 16808 and 27940 → 20208 | `bash scripts/board_sizes.sh` |
-| `docs/STACK_DATA_PATHS.md`, "After" and "Check" columns, the scenario count and the sentences that repeat a peak | `bash scripts/stack_usage_data.sh` |
-| `examples/memory_report.rs`, budget 1KB → 2KB: the parts add up to 1368 bytes on the host | `cargo run --release --features advanced-charts --example memory_report` |
-
-On `thumbv6m-none-eabi` the same parts add up to 1308 bytes, also more than 1KB.
-
-**Still old after the patches:** in `docs/STACK_DATA_PATHS.md` the static sizes
-and the status table. The patched text says so.
+The parts of the "1KB budget" add up to 1368 bytes on the host (`cargo run
+--release --features advanced-charts --example memory_report`, at `8381eab` with
+rustc 1.101.0) and to 1308 bytes on `thumbv6m-none-eabi` (at `b0995fb` with
+rustc 1.100.1, not measured again). Nothing was measured on a board.
