@@ -43,7 +43,10 @@ tests in six variants, and then, path-limited: the stack
 usage of data paths and other charts, the hardware crates' builds and
 `run.sh` checks, the M5Stack boot and pixel checks in QEMU, the FRDM firmware
 checks (`hardware/qemu-frdm-firmware/`: the emulator, ELF and real-ELF checks
-and their self-tests), the security audit and cargo deny,
+and their self-tests), the FRDM shield pixel check
+(`hardware/qemu-frdm-shield-pixels/`, with its self-test) and the cycle counter
+check (`hardware/cycle-counter-patch/check.sh`) in QEMU, the security audit and
+cargo deny,
 the newest and the minimal dependency versions.
 
 The feature sweep and the whole test suite on 1.88.0 run in the nightly, not
