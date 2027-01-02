@@ -30,11 +30,11 @@ for one backend.
 | 2 | the check cannot run: wrong arguments, or a missing tool, which the message names |
 | 3 | the only differences are values that are NaN on both sides |
 
-**At present the check exits 3.** `LogarithmicScale` and `LinearScale` return
-NaN for some finite ranges, a fault of the library that
-[`../findings/sweep-data.md`](../findings/sweep-data.md) describes. Rust does not
-define the sign bit of a computed NaN, and the ESP32 build gives another one than
-the host.
+**At present the check exits 0.** It exited 3 while `LogarithmicScale` and
+`LinearScale` returned NaN for some finite ranges
+([`../findings/sweep-data.md`](../findings/sweep-data.md), fixed by `efd7eef`):
+Rust does not define the sign bit of a computed NaN, and the ESP32 build gave
+another one than the host.
 
 Status 3 is never assumed. When only checksums of the data sweep differ,
 `check.sh` builds both programs again with the sweep's `trace` feature, which

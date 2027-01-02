@@ -97,9 +97,10 @@ repeat a listed path with other inputs and are left out to keep flash free.
 
 ### Families not covered yet
 
-The library has no scenarios yet for **axes, grid and legend**
+The library has scenarios for **axes, grid and legend**
 (`src/scenarios/axes.rs`), **anti-aliased drawing** (`aa.rs`, floating-point
-only) and **dashboard** (`dashboard.rs`). When they have some, add names here.
+only) and **dashboard** (`dashboard.rs`), but `scenarios.txt` lists none of them:
+whether they fit has not been tried.
 
 ## check.sh
 

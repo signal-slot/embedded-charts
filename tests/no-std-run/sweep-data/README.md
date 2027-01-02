@@ -43,9 +43,9 @@ For every backend and target an `OKNAN` line counts the cases in which the
 library returned a NaN as a value instead of an error, whether or not host and
 target agree. It does not change the exit status.
 
-**At present the check exits 3.** The NaN results behind it are faults of the
-library, described in
-[`../findings/sweep-data.md`](../findings/sweep-data.md).
+**At present the check exits 0.** It exited 3 while the scales returned NaN for
+some finite ranges
+([`../findings/sweep-data.md`](../findings/sweep-data.md), fixed by `efd7eef`).
 
 ## Cases
 
