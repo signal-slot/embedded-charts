@@ -133,6 +133,12 @@ sed 's/^ERR draw failed$/ERR bad value\nEND\nERR bad count/' "$frdmfail" >"$tmp/
 { cat "$m5"; echo 'PANIC src/main.rs:1'; } >"$tmp/m5panicend.log"
 { cat "$frdm"; echo 'HARDFAULT pc=00000000 lr=00000000 cfsr=00000000 bfar=00000000 frame=00000000'; } >"$tmp/faultend.log"
 { echo PANIC; cat "$frdm"; } >"$tmp/panicfirst.log"
+# What probe-rs prints when it catches a fault, and a panic that cut off a line.
+{ cat "$frdm"; echo 'Firmware exited unexpectedly: Exception'; } >"$tmp/exitedend.log"
+{ cat "$frdm"; echo 'Run loop exited due to a locked up core'; } >"$tmp/lockupend.log"
+{ cat "$frdm"; echo 'us=12PANIC panicked at src/main.rs:1'; } >"$tmp/gluedend.log"
+# The same with bare CR line ends: the first line, a comment, is then not alone.
+tr -d '\r' <"$tmp/gluedend.log" | tr '\n' '\r' >"$tmp/gluedcr.log"
 # READY lines of the wrong board: instead of the right ones, or as well.
 sed 's/^READY .*/READY board=m5stack-core-basic backend=floating-point/' "$frdm" >"$tmp/frdmasm5.log"
 sed 's/^READY .*/READY frdm-mcxa153/' "$m5" >"$tmp/m5asfrdm.log"
@@ -645,6 +651,14 @@ for a in "${awks[@]}"; do
     run "HARDFAULT after all blocks" 1 "${t[@]}" "$tmp/faultend.log"
     has "HARDFAULT after all blocks: warning" '- WARNING: the firmware hit a hard fault at '
     run "PANIC before all blocks" 1 "${t[@]}" "$tmp/panicfirst.log"
+    run "probe-rs exit after all blocks" 1 "${t[@]}" "$tmp/exitedend.log"
+    has "probe-rs exit after all blocks: warning" '- WARNING: probe-rs stopped the firmware at '
+    run "probe-rs lockup after all blocks" 1 "${t[@]}" "$tmp/lockupend.log"
+    has "probe-rs lockup after all blocks: warning" '- WARNING: probe-rs stopped the firmware at '
+    run "PANIC glued to a cut line" 1 "${t[@]}" "$tmp/gluedend.log"
+    has "PANIC glued to a cut line: warning" '- WARNING: the firmware panicked at '
+    run "PANIC glued to a cut line, bare CR" 1 "${t[@]}" "$tmp/gluedcr.log"
+    has "PANIC glued to a cut line, bare CR: warning" '- WARNING: the firmware panicked at '
 
     # ------------------------------------------------- READY of another board
     run "FRDM blocks after an M5 READY" 1 "${t[@]}" "$tmp/frdmasm5.log"

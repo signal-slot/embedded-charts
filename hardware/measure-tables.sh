@@ -32,14 +32,15 @@ Input:
   prompts, echoed commands, lines starting with '#', OK, SCN, OPT, INFO, READY
   and bare END lines and chart-bench lines (RUN board=...) are accepted and
   not measured. No checksum is compared with the host: use
-  "hardware/run.sh check <board> <log>" for that.
+  hardware/kernel-reference for the RUN scn= lines and
+  "hardware/run.sh check <board> <log>" for the chart-bench lines.
 
 Blocks:
   A block is the RUN lines of one "run <n>". i=0 (warm-up) is dropped; N is the
   number of kept runs. The median is the mean of the two middle values when N
   is even, spread is max - min. Stack is the largest value of the kept runs.
   A block is refused when it has an ERR line, when the firmware panics or hits
-  a hard fault (a PANIC or HARDFAULT line) in it, when "END n=" is missing or does
+  a hard fault (a PANIC, HARDFAULT or probe-rs stop line) in it, when "END n=" is missing or does
   not match the number of RUN lines, when the checksum changes within it, when
   a RUN line is damaged (a time of 0 or above 4294967295, too) or the run
   numbers are not 0..n-1, when a kernel
@@ -61,7 +62,8 @@ Warnings in the log notes:
   backends give exit code 1.
 
 Faults outside a block:
-  A PANIC or HARDFAULT line outside a block does not say which run it ended, so
+  A PANIC, HARDFAULT or probe-rs stop line ("Firmware exited unexpectedly: ...",
+  "... locked up core") outside a block does not say which run it ended, so
   the exit code is 1, whatever follows. Start a new log after a reset.
 
 Failed chart runs:
@@ -117,7 +119,7 @@ Exit codes:
      missing), a later rerun block was refused so that an older valid block is
      used (until a later valid rerun), a chart run failed without a RUN line
      and no later valid block replaces it, the firmware stopped (PANIC,
-     HARDFAULT) outside a block, a READY line names a board that has no RUN
+     HARDFAULT, probe-rs stop line) outside a block, a READY line names a board that has no RUN
      line in the logs, the READY lines of one board name different math
      backends, or a log has no RUN line
   2  wrong usage, a log cannot be read or a log has NUL bytes
@@ -380,12 +382,21 @@ FNR == 1 {
 
 {
     gsub(/\033\[[0-9;?]*[A-Za-z@~]/, "")
+    # A fault can cut off the line being printed: give its word a piece of its
+    # own. Not in a comment, which with bare CR line ends is only a part of $0.
     pieces = split($0, piece, "\r")
+    line = ""
+    for (p = 1; p <= pieces; p++) {
+        s = piece[p]
+        if (s !~ /^#/) gsub(/PANIC|HARDFAULT/, "\r&", s)
+        line = line s "\r"
+    }
+    pieces = split(line, piece, "\r")
     for (p = 1; p <= pieces; p++) {
         s = piece[p]
         # Per piece: with bare CR line ends one input line holds many records.
         if (s ~ /^#/) continue
-        if (!match(s, /(^|[ >])(RUN|END|ERR|OK|SCN|OPT|READY|PANIC|HARDFAULT)([ \t]|$)/)) continue
+        if (!match(s, /(^|[ >])(RUN|END|ERR|OK|SCN|OPT|READY|PANIC|HARDFAULT|Firmware exited unexpectedly:|Run loop exited due to a locked up core)([ \t]|$)/)) continue
         s = substr(s, RSTART)
         sub(/^[ >]/, "", s)
         sub(/[ \t]+$/, "", s)
@@ -409,8 +420,8 @@ FNR == 1 {
                 }
             }
         }
-        else if (s ~ /^(PANIC|HARDFAULT)/) {
-            fault = (s ~ /^PANIC/) ? "the firmware panicked" : "the firmware hit a hard fault"
+        else if (s ~ /^(PANIC|HARDFAULT|Firmware exited|Run loop exited)/) {
+            fault = (s ~ /^PANIC/) ? "the firmware panicked" : (s ~ /^HARDFAULT/) ? "the firmware hit a hard fault" : "probe-rs stopped the firmware"
             if (open) bad = fault
             else {
                 note("WARNING: " fault " at " where(FNR) ", outside a block: a run may be missing, start a new log after the reset")
