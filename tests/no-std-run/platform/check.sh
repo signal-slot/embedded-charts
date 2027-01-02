@@ -38,6 +38,7 @@ cargo=${CARGO:-cargo}
 riscv_qemu() {
     local q
     for q in "${QEMU_SYSTEM_RISCV32:-}" qemu-system-riscv32 \
+        "${CONNECTED_DEPS_DIR:-/nonexistent}/qemu-riscv32/root/usr/bin/qemu-system-riscv32" \
         "${CONNECTED_DEPS_DIR:-/nonexistent}/qemu-system-misc/root/usr/bin/qemu-system-riscv32"; do
         if [ -n "$q" ] && command -v "$q" >/dev/null 2>&1; then
             echo "$q"
