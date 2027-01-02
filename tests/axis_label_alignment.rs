@@ -184,3 +184,63 @@ fn each_line_of_a_label_is_aligned() {
         }
     }
 }
+
+/// A value whose label has 16 characters, the most a label can have.
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
+struct Wide(f32);
+
+const WIDE: &str = "WWWWWWWWWWWWWWWW";
+
+impl core::fmt::Display for Wide {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(WIDE)
+    }
+}
+
+impl AxisValue for Wide {
+    fn to_f32(self) -> f32 {
+        self.0
+    }
+    fn from_f32(value: f32) -> Self {
+        Self(value)
+    }
+    fn nice_step(range: Self) -> Self {
+        Self(f32::nice_step(range.0))
+    }
+    fn format(&self) -> heapless::String<16> {
+        heapless::String::try_from(WIDE).unwrap()
+    }
+}
+
+/// A label that starts or ends at its position reaches 96 pixels to one side:
+/// it is drawn although its position is that far off the display.
+#[test]
+fn a_long_label_is_drawn_if_only_its_far_end_is_on_the_display() {
+    for (alignment, expected, x) in [
+        (TextAlignment::Start, Alignment::Left, -93),
+        (TextAlignment::End, Alignment::Right, W + 93),
+    ] {
+        let style = LabelStyle::new(Rgb565::WHITE).with_alignment(alignment);
+        let axis = LinearAxis::new(
+            Wide(5.0),
+            Wide(5.0),
+            AxisOrientation::Vertical,
+            AxisPosition::Left,
+        )
+        .show_line(false)
+        .show_ticks(false)
+        .with_style(AxisStyle::new().with_label_offset(0).with_labels(style));
+        let mut got = Fb::new();
+        let viewport = Rectangle::new(Point::new(x, 40), Size::new(100, 80));
+        axis.draw(viewport, &mut got).unwrap();
+
+        let mut want = Fb::new();
+        let font = MonoTextStyle::new(&FONT_6X10, Rgb565::WHITE);
+        let position = Point::new(x, axis.transform_value(Wide(5.0), viewport));
+        Text::with_alignment(WIDE, position, font, expected)
+            .draw(&mut want)
+            .unwrap();
+        assert!(want != Fb::new());
+        assert!(got == want, "{alignment:?}");
+    }
+}

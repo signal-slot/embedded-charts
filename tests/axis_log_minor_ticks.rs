@@ -116,3 +116,58 @@ fn bases_up_to_32_have_all_their_multiples() {
     let expected: Vec<f32> = (3..20).map(|factor| factor as f32 * 20.0).collect();
     assert_minor(&ticks(base_20, 50.0, 390.0, 32), &expected);
 }
+
+#[test]
+fn the_multiples_end_below_32_for_any_base() {
+    let minors = |base: f32, max: f32| -> Vec<f32> {
+        let generator = LogTickGenerator::with_base(base).with_minor_ticks();
+        let ticks = ticks(generator, 1.0, max, 32);
+        let minor = ticks.iter().filter(|t| !t.is_major).map(|t| t.value);
+        minor.collect()
+    };
+    let whole = |last: i32| -> Vec<f32> { (2..=last).map(|value| value as f32).collect() };
+    assert_eq!(minors(32.0, 31.5), whole(31));
+    assert_eq!(minors(31.5, 31.25), whole(31));
+    assert_eq!(minors(16.0, 15.5), whole(15));
+    // The last multiple can be less than 1 below the next power
+    assert_eq!(minors(2.5, 2.25), whole(2));
+    assert!(minors(32.5, 32.25).is_empty());
+}
+
+/// Three ticks for ten powers: two of the powers fit, and the free place is
+/// not given to a minor tick.
+#[test]
+fn a_free_place_beside_thinned_powers_stays_free() {
+    let generator = LogTickGenerator::new().with_minor_ticks();
+    let ticks = ticks(generator, 6.4e28, f32::MAX, 3);
+    let values: Vec<f32> = ticks.iter().map(|t| t.value).collect();
+    assert_eq!(values, [1.0e32, 1.0e36]);
+    assert!(ticks.iter().all(|t| t.is_major));
+}
+
+#[test]
+fn a_list_of_32_holds_32_powers() {
+    let powers: Vec<f32> = (-20..=11)
+        .map(|exponent| format!("1e{exponent}").parse().unwrap())
+        .collect();
+    for generator in [
+        LogTickGenerator::new(),
+        LogTickGenerator::new().with_minor_ticks(),
+    ] {
+        let ticks = ticks(generator, 1.0e-20, 1.0e11, 32);
+        let values: Vec<f32> = ticks.iter().map(|t| t.value).collect();
+        assert_eq!(values, powers);
+    }
+}
+
+/// Ten times 1 and the first power are both cut to the upper limit here:
+/// `ticks` checks that the values rise, so the tick is there only once.
+#[test]
+fn a_multiple_at_the_next_power_is_not_repeated() {
+    let base = f32::from_bits(10.0f32.to_bits() + 1);
+    let generator = LogTickGenerator::with_base(base).with_minor_ticks();
+    let ticks = ticks(generator, 2.0, 10.0, 32);
+    assert_minor(&ticks, &[2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
+    let last = ticks.last().unwrap();
+    assert!(last.is_major && last.value == 10.0, "{ticks:?}");
+}
