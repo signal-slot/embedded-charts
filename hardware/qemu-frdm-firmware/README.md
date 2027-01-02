@@ -29,7 +29,8 @@ matches; 1 a wrong value, a missing or extra run or answer, a switch without
 effect, a `stack=` value missing or over the limit, an unexpected `ERR`,
 `PANIC`, `HARDFAULT`, a timeout, a build setting that differs from the firmware's, or a
 build or QEMU failure, or too much output; 2 a tool is missing, QEMU is older
-than 6.0 or `QEMU_TIMEOUT` is not valid; 129, 130 or 143 stopped by `SIGHUP`,
+than 6.0, `QEMU_TIMEOUT` is not valid or a Cargo configuration file is refused
+(see below); 129, 130 or 143 stopped by `SIGHUP`,
 `SIGINT` (Ctrl-C) or `SIGTERM`.
 
 `QEMU_TIMEOUT=<seconds>` limits the emulator run (default 60). It must be a
@@ -41,8 +42,16 @@ If `CARGO_TARGET_DIR` is set, each checkout builds in its own
 another one built; a relative one is relative to the caller. `CARGO_PROFILE_*`
 variables are not used, and the rustflags are only those of
 [`.cargo/config.toml`](.cargo/config.toml), not the caller's or a parent
-directory's. A `[profile.release]` in a parent or user Cargo configuration
-still applies.
+directory's.
+
+The release profile is that of [`Cargo.toml`](Cargo.toml). A Cargo
+configuration file of a parent directory or in the Cargo home (also one they
+`include`) could change it. `check.sh` therefore passes the values of
+`Cargo.toml` as `CARGO_PROFILE_RELEASE_*`, which beat every such file. Those
+variables cannot undo a `[profile.release]` key that `Cargo.toml` does not set
+(for example `overflow-checks`; `incremental` is harmless) or a `package` or
+`build-override` table, so for these the check stops with status 2 and names the
+file.
 
 `LOG=<file> ./check.sh` saves the emulator's output, and
 `./check.sh --compare <file>` compares a saved log again without building the

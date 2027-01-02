@@ -277,6 +277,62 @@ build profile "$tree" CARGO_PROFILE_RELEASE_OPT_LEVEL=3 CARGO_INCREMENTAL=1
 expect 0 "identical" "same ELF with CARGO_PROFILE_RELEASE_OPT_LEVEL=3" \
     diff -s "$tmp/copy.elf" "$tmp/profile.elf"
 
+# A parent or user Cargo configuration cannot change the release profile:
+# check.sh either overrides a key or stops.
+# parent_config LINE...: the Cargo configuration above the scratch copy.
+parent_config() {
+    mkdir -p "$tree/.cargo"
+    printf '%s\n' "$@" >"$tree/.cargo/config.toml"
+}
+parent_config '[profile.release]' 'opt-level = 3' 'lto = false' \
+    'codegen-units = 16' 'debug = 0' 'panic = "unwind"' 'incremental = true'
+build parent-profile "$tree"
+expect 0 "identical" "same ELF with a parent release profile" \
+    diff -s "$tmp/copy.elf" "$tmp/parent-profile.elf"
+rm -r "$tree/.cargo"
+
+# The Cargo home's path is part of the ELF: compare with a build that uses the
+# same one, without a configuration file.
+mkdir "$tmp/home"
+# rustup and the registry are found through CARGO_HOME, so link what it holds.
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+for entry in bin registry git; do
+    [ ! -e "$cargo_home/$entry" ] || ln -s "$(cd "$cargo_home" && pwd)/$entry" "$tmp/home/$entry"
+done
+build user-home "$tree" CARGO_HOME="$tmp/home"
+printf '[profile.release]\nopt-level = 3\n' >"$tmp/home/config.toml"
+build user-profile "$tree" CARGO_HOME="$tmp/home"
+expect 0 "identical" "same ELF with a user release profile" \
+    diff -s "$tmp/user-home.elf" "$tmp/user-profile.elf"
+
+# refused NAME TEXT [VARIABLE=VALUE...]: check.sh of the scratch copy must stop
+# with TEXT before it builds.
+refused() {
+    local name=$1 text=$2
+    shift 2
+    expect 2 "$text" "$name" env "$@" "$tree/hardware/qemu-frdm-firmware/check.sh"
+}
+printf '[profile.release]\nstrip = true\n' >"$tmp/home/config.toml"
+refused "user key the crate does not set" \
+    "$tmp/home/config.toml sets [profile.release] strip" CARGO_HOME="$tmp/home"
+for line in 'overflow-checks = true' 'debug-assertions = true'; do
+    parent_config '[profile.release]' "$line"
+    refused "parent key the crate does not set: ${line%% *}" \
+        "config.toml sets [profile.release] ${line%% *}"
+done
+parent_config '[profile.release.package.embedded-charts]' 'opt-level = 3'
+refused "parent package profile" "sets [profile.release] package"
+parent_config '[profile.release.build-override]' 'opt-level = 3'
+refused "parent build-override profile" "sets [profile.release] build-override"
+parent_config 'include = ["more.toml"]'
+printf '[profile.release]\nrpath = true\n' >"$tree/.cargo/more.toml"
+refused "included file" "more.toml sets [profile.release] rpath"
+rm -r "$tree/.cargo"
+mkdir "$tree/.cargo"
+printf '[profile.release]\nstrip = true\n' >"$tree/.cargo/config"
+refused "parent config under its old name" "config sets [profile.release] strip"
+rm -r "$tree/.cargo"
+
 # check.sh stops on a difference, before it builds.
 edited "$fw/build.rs" '1s/^/\/\/ drift\n/' "$tmp/build.rs"
 cp "$tmp/build.rs" "$fw/build.rs"
