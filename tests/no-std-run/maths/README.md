@@ -39,6 +39,12 @@ arithmetic produces: x86 makes `0xffc00000`, the software floating point of both
 targets `0x7fc00000`. It is still a failure, so that nothing is hidden. Such
 lines start with `NANBITS`, those with another value with `DIFF`.
 
+**At present the check exits 3**: every value matches, and only the bits of NaN
+results differ. Mostly it is the sign, for example for `Math::sin` of
+`f32::from_bits(0xffc00000)` with `floating-point` (host `7fc00000`, both targets
+`ffc00000`). In some interpolation results the payload differs as well, such as
+`7fc12345` on one side and `ffc00000` on the other.
+
 ## Output
 
 One line per function and input group:

@@ -1,4 +1,10 @@
-# Data sweep: scales return NaN, and its sign bit differs
+# Data sweep: scales returned NaN, and its sign bit differed
+
+**Fixed by `efd7eef`.** Both cases below are gone: `sweep-data/check.sh` exits 0
+and counts no `Ok(NaN)` case. A linear range wider than `f32::MAX` now maps
+correctly, and so does a logarithmic range only a few `f32` steps wide;
+`tests/axis_scale_limits.rs` covers both. The rest of this page is the finding as
+it was on d821e47, and its line numbers are of that commit.
 
 Found by [`sweep-data`](../sweep-data/README.md) on d821e47. Not known before:
 the moving average's NaN comes from infinite inputs, these come from finite ones.
@@ -77,7 +83,10 @@ A caller that turns the result into a pixel gets 0 for NaN (`NaN as i32`), so
 the point lands at the start of the axis without an error. No chart in `src/`
 uses these scales; they are public types for the caller's own drawing.
 
-## Proposed patch
+## Proposed patch (not applied)
+
+`efd7eef` maps these ranges instead of refusing them, so this patch is obsolete.
+It is kept as part of the record.
 
 Refuse such a range when the scale is built, with the error that `min >= max`
 already gives. No single position is right for these values, and
