@@ -414,8 +414,9 @@ where
     where
         D: DrawTarget<Color = C>,
     {
-        // Use a larger limit to accommodate both major and minor ticks
-        const MAX_TICKS: usize = 50;
+        // No buffer holds the ticks, so no part of the axis has to go without
+        // minor ones: the generator ends by itself
+        const MAX_TICKS: usize = usize::MAX;
 
         // Draw tick marks
         if self.config.show_ticks {

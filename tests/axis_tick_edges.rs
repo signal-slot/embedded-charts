@@ -231,6 +231,7 @@ fn ordinary_axes_keep_their_ticks() {
     assert_eq!(
         whole,
         [
+            (-50, false),
             (-40, true),
             (-30, false),
             (-20, true),
@@ -239,7 +240,8 @@ fn ordinary_axes_keep_their_ticks() {
             (10, false),
             (20, true),
             (30, false),
-            (40, true)
+            (40, true),
+            (50, false)
         ]
     );
 }
