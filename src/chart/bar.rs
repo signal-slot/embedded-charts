@@ -285,6 +285,7 @@ pub enum BarWidth {
     /// apart. They may leave space unused, or not all fit: a bar that crosses
     /// the end of the draw area is cut off there, and bars that start past it
     /// are not drawn, nor is their border. `draw` reports no error for this.
+    /// A width of 0 draws no bar and no border.
     ///
     /// # Examples
     ///
@@ -491,6 +492,8 @@ where
             .saturating_mul((data_count as u32).saturating_sub(1));
         let slot_width = available_width.saturating_sub(total_spacing) / data_count as u32;
         let (bar_width, offset, step) = match self.style.bar_width {
+            // No bar, and no border: see the percentage arm below.
+            BarWidth::Fixed(0) => return Ok(()),
             BarWidth::Fixed(width) => (width, 0, width),
             BarWidth::Percentage(pct) => {
                 let share = pct.clamp(0.0, 1.0);
@@ -733,8 +736,9 @@ where
             return Err(ChartError::InsufficientData);
         }
 
-        // Without a colour no bar can be drawn: say so before painting. Only a
-        // finite value in a draw area with pixels makes a bar.
+        // Without a colour no bar can be drawn: say so before painting, if
+        // there is a finite value and a draw area with pixels. The bar width is
+        // not looked at, so a width that draws no bar is refused too.
         if self.style.bar_colors.is_empty()
             && self
                 .pixel_edges(config.margins.apply_to(viewport))
