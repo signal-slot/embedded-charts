@@ -17,12 +17,15 @@
 # qemu-system-arm, QEMU_TIMEOUT=<seconds> (a whole number above 0, default 60).
 # A CARGO_TARGET_DIR, relative to the caller, gets one subdirectory per
 # checkout. CARGO_PROFILE_* and rustflags from the caller are not used. The
-# emulator's output is limited to 1 MiB.
+# release profile is that of Cargo.toml: a Cargo configuration file that adds to
+# it stops the check. The emulator's output is limited to 1 MiB.
 #
 # Exit status: 0 everything matches; 1 a wrong value, a missing or extra run or
 # answer, a switch without effect, a stack= value missing or over the limit, an
 # unexpected ERR, PANIC, HARDFAULT, a timeout, too much output, or a build or
-# QEMU failure; 2 a tool is missing, QEMU is older than 6.0, or wrong usage.
+# QEMU failure; 2 a tool is missing, QEMU is older than 6.0, a Cargo
+# configuration file has a release profile setting that cannot be overridden (or
+# Cargo accepts the file and this script cannot read it), or wrong usage.
 # 129, 130 or 143 if stopped by SIGHUP, SIGINT or SIGTERM.
 #
 # Needs: cargo, the Rust target thumbv8m.main-none-eabi, qemu-system-arm 6.0 or
@@ -452,6 +455,90 @@ with open(".cargo/config.toml", "rb") as file:
 print("\x1f".join(flags), end="")
 ' "$target") || fail "cannot read the rustflags of .cargo/config.toml"
 export CARGO_ENCODED_RUSTFLAGS=$rustflags
+
+# A [profile.release] of a parent directory's or the user's Cargo configuration
+# beats Cargo.toml, but CARGO_PROFILE_RELEASE_* beats both. So each value of
+# Cargo.toml is exported. A key that only a configuration file sets, or one of
+# its package or build-override tables, cannot be overridden that way. Giving
+# such a key "Cargo's default" would repeat defaults here that depend on the
+# platform and on other keys, and there is no variable for the tables, so the
+# check stops and names the file.
+profile=$(python3 -I - <<'PY'
+import os
+import sys
+import tomllib
+
+
+def stop(message):
+    print(f"check.sh: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def load(path):
+    try:
+        with open(path, "rb") as file:
+            return tomllib.load(file)
+    except (OSError, ValueError) as error:
+        stop(f"cannot read {path}: {error}")
+
+
+def config_files():
+    """The configuration files Cargo reads when it runs in this directory."""
+    directories = []
+    directory = os.getcwd()
+    while True:
+        directories.append(os.path.join(directory, ".cargo"))
+        if directory == os.path.dirname(directory):
+            break
+        directory = os.path.dirname(directory)
+    home = os.environ.get("CARGO_HOME") or os.path.expanduser("~/.cargo")
+    directories.append(os.path.abspath(home))
+    for directory in directories:
+        # Cargo prefers the old name if both exist.
+        for name in ("config", "config.toml"):
+            path = os.path.join(directory, name)
+            if os.path.exists(path):
+                yield path
+                break
+
+
+release = load("Cargo.toml")["profile"]["release"]
+values = {k: v for k, v in release.items() if not isinstance(v, dict)}
+# CARGO_INCREMENTAL, set above, beats every profile.
+covered = values.keys() | {"incremental"}
+
+pending, seen = list(config_files()), set()
+while pending:
+    path = pending.pop(0)
+    if os.path.realpath(path) in seen:
+        continue
+    seen.add(os.path.realpath(path))
+    config = load(path)
+    for key in config.get("profile", {}).get("release", {}):
+        if key not in covered:
+            stop(
+                f"{path} sets [profile.release] {key}, which would change the "
+                "tested program: remove it to run this check"
+            )
+    # Files named by `include` are configuration files too.
+    included = config.get("include", [])
+    for entry in [included] if isinstance(included, str) else included:
+        optional = False
+        if isinstance(entry, dict):
+            entry, optional = entry["path"], entry.get("optional", False)
+        entry = os.path.join(os.path.dirname(path), entry)
+        if not optional or os.path.exists(entry):
+            pending.append(entry)
+
+for key, value in values.items():
+    if isinstance(value, bool):
+        value = "true" if value else "false"
+    print(f"CARGO_PROFILE_RELEASE_{key.upper().replace('-', '_')}={value}")
+PY
+) || exit "$?"
+while IFS= read -r line; do
+    export "${line?}"
+done <<<"$profile"
 
 echo "== build (release, $target)"
 target_dir=${CARGO_TARGET_DIR:-target}
