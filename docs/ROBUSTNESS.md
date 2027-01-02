@@ -8,7 +8,7 @@ index.
 
 This file lists the public entry points per module and the inputs each must
 survive. The tests are described in [Testing organisation](#testing-organisation).
-Results go in [Status and findings](#status-and-findings).
+Results are in [Status and findings](#status-and-findings).
 
 ## Contract for every entry point
 
@@ -323,7 +323,7 @@ They draw into an in-memory `DrawTarget` and never open an SDL window.
 | Item | Path | Role |
 |------|------|------|
 | Shared support | `tests/robustness_support/mod.rs` | Bounds-checking in-memory `DrawTarget` (records any pixel written outside the declared viewport, counts pixels); proptest strategies for adversarial `f32` (NaN, +-inf, `MAX`, `MIN`, `MIN_POSITIVE`, `-0.0`, small, ordinary), adversarial `Rectangle` and `Size` (zero, one, smaller than margins, extreme `i32` origins); helpers `assert_inside(viewport)` |
-| Per-module tests | `tests/robustness_<module>.rs` | One file per module of this inventory: `line`, `bar`, `pie`, `scatter`, `gauge`, `stacked`, `curve`, `heatmap`, `boxplot`, `error_bar`, `interaction`, `axes`, `legend`, `dashboard`, `aggregation`, `streaming`, `series`, plus a `smoke` test of the support module. Each declares `mod robustness_support;`, uses one `proptest!` block per entry point row, asserts **no panic** and, where it makes sense, **no pixel outside the viewport** (R2). Files for optional features start with `#![cfg(feature = "...")]`. |
+| Per-module tests | `tests/robustness_<module>.rs` | One file per module or topic, listed under [Test files and fixes](#test-files-and-fixes), plus a `smoke` test of the support module. Each declares `mod robustness_support;`, uses one `proptest!` block per entry point row, asserts **no panic** and, where it makes sense, **no pixel outside the viewport** (R2). Files for optional features start with `#![cfg(feature = "...")]`. |
 | Backend gate | in each file | Tests that need real floating-point values (NaN, inf, `f32::MAX`) use `#[cfg(any(feature = "floating-point", feature = "libm-math"))]`. Tests for fixed-point, integer and CORDIC run the integer-safe strategies only. |
 | Matrix runner | `scripts/robustness_matrix.sh` | Runs `cargo test --test 'robustness_*'` for: default features, `--all-features`, and each math backend (`--no-default-features --features "<chart features>,fixed-point"`, `integer-math`, `cordic-math`, `libm-math`). |
 | Case count | `PROPTEST_CASES` | Default is the proptest default (256). Raise for deeper runs, for example `PROPTEST_CASES=10000 scripts/robustness_matrix.sh`. A failing case is stored in `tests/<name>.proptest-regressions` next to the test and replayed first. |
@@ -339,159 +339,202 @@ scripts/robustness_matrix.sh
 
 Out of scope of this inventory: `src/prelude.rs` and the error enums (a needed
 new variant is recorded, not added), the draw-path rewrites for stack use and
-draw-call counts and `hardware/`. CI runs the tests in `.github/workflows/robustness.yml`.
+draw-call counts and `hardware/`. CI runs the tests through `scripts/ci/gate.sh`,
+from `.github/workflows/gate.yml`.
 
 ## Status and findings
 
-Status at commit `6b3acb8` (2026-12-27). All robustness tests pass in every
-variant. Panics remain in public APIs that no chart was found to call (see
-[Panics still open](#panics-still-open)), so "no entry point panics" is not yet
-true.
-
-### Fixes per module
-
-Test files are `tests/robustness_<name>.rs`. "Float-gated" means some
-properties run only under `floating-point` or `libm-math`. Hashes are the
-commits that fixed panics, overflows or hangs on bad input.
-
-| Module | Test file | Feature gate; backend gate | Fixed | Commits |
-|--------|-----------|----------------------------|-------|---------|
-| Line | `line` | `line`; float-gated | margin arithmetic at `i32` limits; unbounded screen points, stroke widths, markers and area fill; fixed-point range overflow | `5ed23f0`, `c9af1b7`, `21964a0` |
-| Bar | `bar` | `bar` (animated cases also `animations`) | bars clipped to the draw area; non-finite values skipped | `b158abd` |
-| Pie / donut | `pie` | `pie`; float-gated, anti-aliased cases need `anti-aliasing` | centre and title overflow; donut hole embedded-graphics cannot draw; anti-aliased reach for huge radius | `22082b3`, `c920655`, `c123e71` |
-| Scatter / bubble | `scatter` | `scatter` (anti-aliased cases also `anti-aliasing`) | connection segment length; collision offset and bubble size ratio | `a855b00`, `f3f3261` |
-| Gauge | `gauge` | `gauge` | centre overflow; needle and hub near `i32` limits; needle width and length; background fill. Invalid and overflowing value ranges are now rejected | `e0a0e13`, `11599a8`, `2ad421b`, `e351b3d`, `eb90636`, `9974d50` |
-| Stacked | `stacked` | `stacked-charts`; float-gated | bar, line and area overflow; area scan-line rounding; non-finite values and sums in `calculate_cumulative` | `086bc36`, `ddeb398`, `bcfd372`, `e58b9c4` |
-| Curve | `curve` | `line`; float-gated, with a separate non-float case | marker overflow; tension limit; fixed-point normalisation | `d249be1`, `757d16c`, `5a159c0`, `0bb92a4` |
-| Heatmap | `heatmap` | `heatmap` | degenerate grids and non-finite values; huge cell gap, margins and cells | `31c7571`, `5f42114`, `ca955bc` |
-| Box plot | `boxplot` | `box-plot` | position overflow, fill clipping, quartile order; whisker caps cut at the plot edges | `d7c6dea`, `ffd9f37` |
-| Error bars | `error_bar` | `error-bars` | non-finite, empty and extreme input (also `axis_line_rect`); unbounded `line_width` | `f8837e1`, `bed600e` |
-| Interaction (zoom, pan, hit test) | `interaction` | `interaction` (some cases `line`) | `screen_to_data`, `zoom_at_screen`, `draw_highlight`, `highlight_bounds` overflow | `b5b06fc` (no `fix:` prefix) |
-| Axes and scales incl. log, grids | `axes` | always built; float-gated | pixel, grid and `required_space` overflow; unbounded `LogTickGenerator`, `evenly_spaced` and patterned-line loops; far labels and lines clipped; empty viewport draws nothing | `f46631f`, `2d96a5d`, `f12fff8`, `9253eec`, `e9d0912`, `99c3463`, `2a09617`, `4fe7a5f`, `14d6a6b`, `fa770f7`, `aebb275`, `8e7271b` |
-| Legend | `legend` | `line` | symbol, position, size and layout overflow; custom symbols capped at 256 px | `8d4dc1c` (no `fix:` prefix) |
-| Dashboard / layout | `dashboard` | none (one case needs `line` and `bar`) | grid cell, margin, transform and positioning overflow; zero rows or columns | `088c740`, `2354f84`, `4467ccb`, `6ab37be` |
-| Aggregation | `aggregation` | none | zero target points; huge group size; NaN in the median sort | `2289ede`, `233aebc`, `6cdd88c` |
-| Streaming / ring buffer | `streaming` | none (pipeline cases `animations`) | ring buffer and streaming buffer panics | `42d08d3` |
-| Series / bounds | `series` | `line` (some cases `animations`) | NaN points in bounds; push into a zero-capacity sliding window | `8e8dd4a`, `496a3d3` |
-
-Shared code was also fixed by work outside this plan: anti-aliased shapes with
-far-away coordinates (`7449ad8`), `PatternFill` (`5b53605`), `FallbackBackend`
-maths (`dbd04a5`) and animation interpolation and timing (`2a45f16`, `6ef8442`,
-`48635df`).
-
-`Margins::horizontal`, `vertical` and `apply_to` (`src/chart/traits.rs`) now
-saturate; several of the fixes above rely on it.
-
-The `gauge_extreme_inputs` cases (viewports at the `i32` limits, radius and
-needle width up to `u32::MAX`) pass under every backend; none is ignored.
-
-### Panics still open
-
-None of these has a robustness test. They come from a read-only probe of the
-shared code and from the module items, and were not re-run for this report. All
-are public, and no chart `draw` was found to reach them.
-
-| Where | Input | Effect |
-|-------|-------|--------|
-| `ChartRenderer::draw_grid` (`render/base.rs`) | grid spacing width or height `0` | loops forever; huge areas overflow |
-| `ChartRenderer::draw_circle` | centre near `i32::MIN`, radius `>= 2^31` | overflow |
-| Gradient fills in `render/base.rs` | diagonal gradient on a 0x0 rectangle; radial gradient at extreme coordinates | `u32` underflow, `i32` overflow |
-| Gradient, pattern and clear loops in `render/base.rs` | rectangle billions of rows tall | hang (not clipped to the target) |
-| `PrimitiveRenderer::draw_triangle`, `draw_diamond` | extreme centre or size | overflow |
-| `ClippingRenderer` | bounds or lines near the `i32` limits | overflow |
-| `TextRenderer::draw_centered_text` | container near the `i32` limits | overflow |
-| `AnimationFrameRenderer::update` | deltas that add up past `u32::MAX` | overflow |
-| `EPaperRenderer`, batch mode (`render/optimized.rs`) | lines or rectangles near the `i32` limits | overflow of the update region |
-| `StackedData::calculate_cumulative` with integer `T::Y` | sums past `i32::MAX` | overflow in debug builds (the generic bound has no checked add) |
-| `DataBounds::width`, `height` (incl. `IntBounds`) | `max - min` past `i32::MAX` | overflow in debug builds |
-
-### embedded-graphics coordinate limits
-
-embedded-graphics itself overflows on large geometry, so the crate has to skip
-or clamp before calling it. Any new draw path needs the same care:
-
-* a `Rectangle` whose size exceeds `i32::MAX`, or whose corner plus size does,
-  panics when offset or intersected;
-* `Circle` and `Line` double coordinates in `i32`, so they fail from about
-  `2^29` to `2^30`;
-* a thick `Line` squares a product of width and length, and panics once
-  `2 * (width + 1) * length` exceeds about 46340;
-* sizes around `2^15` can already overflow when squared inside a primitive.
-
-Calling these primitives directly, or through the renderers above, with such
-values can still panic.
-
-### Missing error variant
-
-No fix added or required a variant. One would be clearer:
-`calculate_cumulative` returns `DataError::BufferFull` for layers of different
-lengths. A `LengthMismatch` variant belongs with the error-type work, not here.
-
-### Behaviour that differs from the tables above (no panic)
-
-* Line charts clamp non-finite points to the plot edge instead of skipping them.
-* A NaN gauge value draws a zero-length needle.
-* Legend labels that are too long return `Err`; they are not truncated.
-* A heatmap with only NaN cells and no fixed range returns
-  `InvalidConfiguration`.
-* `Viewport::with_zoom(NaN)` stores NaN.
-* Grid cells can be positioned outside the viewport, with zero size, when the
-  spacing is wider than the viewport.
-* Grids have no empty-viewport guard, so a viewport with one side `0` may still
-  get pixels (not tested).
-* `InterpolationIter` with `u32::MAX` subdivisions is finite but very long; the
-  caller must bound it. Filling a huge area costs time in proportion to it.
-* Patterned lines have slightly uneven dashes (8 or 9 px).
-
-### Not covered by the property tests
-
-`AnimatedLineChart`, gauge needle animation, the `MultiSeries` hit test and
-legend `hit_test` (no type implements it). The streaming clock-overflow test is
-weak: with `N == 1` it never reaches the overflow. The backend variants of the
-matrix leave out `anti-aliasing` and `animations`.
-
-### Ignored tests
-
-No `tests/robustness_*.rs` test is ignored, and
-`tests/axes_linear_comprehensive.rs` and `tests/gauge_extreme_inputs.rs` have
-none left. Elsewhere, `cargo test` ignores 72 tests and
-`cargo test --all-features` ignores 120. Running the latter with `--ignored`
-gave 113 failures and 7 passes, with no overflow or out-of-bounds message.
-
-| File | Still failing / passing | Recorded reason |
-|------|------------------------|-----------------|
-| `chart_viewport_containment` | 41 / 6 | **R2 is not met**: markers, wide strokes, anti-aliased strokes, axis labels and pie or gauge radius can reach outside the viewport |
-| `builder_setter_equivalence` | 24 / 0 | builder options that are dropped, or clamped by the builder but not the setter |
-| `one_bit_display` | 14 / 0 | default colours invisible on 1-bit displays; curve shape defects; gauge arc holes |
-| `chart_metamorphic` | 11 / 1 | integer-math precision, rounding, containment (R2) |
-| `theme_palettes` | 11 / 0 | theme contrast thresholds |
-| `chart_series_capacity` | 7 / 0 | single-point series draw nothing |
-| `chart_target_adapters` | 3 / 0 | anti-aliased pixels depend on position; a crossing connection segment is skipped |
-| `legend_builder_options` | 2 / 0 | custom legend options with no effect |
-
-The 7 that pass can be un-ignored. `tests/backend_agreement.rs` also ignores
-some cases only under `fixed-point` or `integer-math` (large offsets and tiny
-spans lose precision).
+On the inputs tried, no open panic, overflow or hang is known in a chart draw or
+in the render helpers listed below. The limits under
+[Open limits](#open-limits) remain, so "no entry point panics" is not true for
+every public function.
 
 ### Measured results
 
-4-core x86_64 Linux worker, stable toolchain, 18 test files. All passed with no
-failure and no ignored test.
+Measured at commit `98d5b42` on a 4-core x86_64 Linux worker (rustc 1.101.0),
+26 test files. **Tests added after that commit are not in these counts.** All
+runs passed, with no failure, hang or ignored test.
 
-`scripts/robustness_matrix.sh` exited 0 in 433 s from a build directory holding
-no test artifacts. The wall times below are for each variant run separately
-afterwards with its build already cached.
+| Run | Tests passed | Build (s) | Tests (s) |
+|-----|--------------|-----------|-----------|
+| default features | 248 | 85 (cold) | 114 |
+| `--all-features` | 385 | 43 | 149 |
+| `libm-math` | 367 | 36 | 162 |
+| `fixed-point` | 356 | 38 | 105 |
+| `integer-math` | 356 | 47 | 109 |
+| `cordic-math` | 358 | 45 | 127 |
+| `--release --all-features`, `PROPTEST_CASES=2048` | 385 | 129 | 30 |
+| the same with overflow checks on | 385 | 233 | 33 |
 
-| Variant | Result | Tests passed | Wall time (s) |
-|---------|--------|--------------|---------------|
-| default features | pass | 156 | 35 |
-| `--all-features` | pass | 257 | 59 |
-| `libm-math` | pass | 244 | 54 |
-| `fixed-point` | pass | 233 | 51 |
-| `integer-math` | pass | 233 | 51 |
-| `cordic-math` | pass | 233 | 94 |
-| `PROPTEST_CASES=2048`, `--release --all-features` | pass | 257 | 110 (includes the release build) |
+The first six rows are `scripts/robustness_matrix.sh`, which exited 0 after
+766 s. The backend runs include `animations` and leave out `anti-aliasing`.
+Under default features the files for `box-plot`, `error-bars`, `gauge`,
+`heatmap`, `interaction`, `scatter` and `stacked-charts` run no test.
 
-CI (`.github/workflows/robustness.yml`) runs the same six variants in release
-mode with `PROPTEST_CASES=1024`. The workflow itself was not run for this
-report.
+CI no longer has `.github/workflows/robustness.yml`. The `robustness` function
+of `scripts/ci/gate.sh`, run by `.github/workflows/gate.yml`, runs the same six
+variants in release mode with `PROPTEST_CASES=1024` and overflow checks on.
+
+### Test files and fixes
+
+"Float" means some properties run only under `floating-point` or `libm-math`.
+The commits fixed panics, overflows or hangs unless noted.
+
+| Test file | Entry points covered | Gate | Fixes |
+|-----------|----------------------|------|-------|
+| `robustness_line` | `LineChart`, builder, draw | `line`; float | `5ed23f0`, `c9af1b7`, `21964a0` |
+| `robustness_line_variants` | `AnimatedLineChart` (interpolation, transitions, draw), anti-aliased `LineChart` | `line` with `animations` or `anti-aliasing` | none needed |
+| `robustness_bar` | `BarChart`, builder, draw | `bar`, `animations` | `b158abd` |
+| `robustness_pie` | `PieChart` and donut, background, title | `pie`; float, `anti-aliasing` | `22082b3`, `c920655`, `c123e71`, `67a0fed` |
+| `robustness_scatter` | `ScatterChart`, bubble sizes, value colours, background | `scatter` | `a855b00`, `f3f3261`, `d192c03`; wrong values: `f7861a2` (bubble), `1b7e3db` (`ValueBased` colours) |
+| `robustness_gauge` | `GaugeChart`, builder | `gauge` | `e0a0e13`, `11599a8`, `2ad421b`, `e351b3d`, `eb90636`, `9974d50` |
+| `robustness_stacked` | stacked bar and line charts, `calculate_cumulative` | `stacked-charts`; float | `086bc36`, `ddeb398`, `bcfd372`, `e58b9c4`, `55da57f` |
+| `robustness_curve` | `CurveChart`, interpolation module | `line`; float | `d249be1`, `757d16c`, `5a159c0`, `0bb92a4` |
+| `robustness_heatmap` | `HeatmapChart` | `heatmap` | `31c7571`, `5f42114`, `ca955bc` |
+| `robustness_boxplot` | `BoxPlotStats`, `BoxPlotChart` | `box-plot` | `d7c6dea`, `ffd9f37` |
+| `robustness_error_bar` | error-bar data and renderer | `error-bars` | `f8837e1`, `bed600e` |
+| `robustness_interaction` | `DataViewport` zoom and pan, hit test, `draw_highlight` | `interaction` | `b5b06fc`, `ba88607` |
+| `robustness_multi_hit` | `find_nearest_point` on a `MultiSeries` | `interaction` | none needed |
+| `robustness_axes` | axes, scales (incl. log), ticks, ranges, grids | always; float | `f46631f`, `2d96a5d`, `f12fff8`, `9253eec`, `e9d0912`, `99c3463`, `2a09617`, `4fe7a5f`, `14d6a6b`, `fa770f7`, `aebb275`, `8e7271b`, `329a2d3` |
+| `robustness_legend` | legends | `line` | `8d4dc1c`, `1cb4048` |
+| `robustness_dashboard` | dashboard grid, `ChartLayout` | always | `088c740`, `2354f84`, `4467ccb`, `6ab37be` |
+| `robustness_aggregation` | `DataAggregation`, downsampling | always | `2289ede`, `233aebc`, `6cdd88c` |
+| `robustness_streaming` | `RingBuffer`; streaming types with `animations` | always | `42d08d3` |
+| `robustness_series` | series, bounds, points | `line`, `animations` | `8e8dd4a`, `496a3d3` |
+| `robustness_animation` | easing, interpolators, animators, time-based progress | `animations` | none needed by these tests; `18f9c55` fixed a NaN at progress 0 |
+| `robustness_interpolate` | `TimestampedPoint::interpolate`, `ColorInterpolation::gradient` | `animations`, `color-support` | none needed |
+| `robustness_fluent` | fluent builders and presets (`src/fluent.rs`); `CustomChart` build only | per chart feature | none needed |
+| `robustness_style` | gradients, pattern fills, palettes, colour helpers (`src/style`) | blends need `color-support`, so only `--all-features` | none needed |
+| `robustness_memory_time` | `src/memory.rs` (sliding window, `MemoryStats`), `src/time.rs` providers | always | `18512ca` (zero-capacity push, internal) |
+| `robustness_math` | `Math` functions, `NumericConversion` (`src/math`) | always, per backend | none needed |
+| `robustness_promises` | behaviour this file promises, beyond "no panic" | per chart feature | none needed |
+
+Shared code was also fixed outside this plan: anti-aliased shapes with far-away coordinates (`7449ad8`),
+`PatternFill` (`5b53605`), `FallbackBackend` maths (`dbd04a5`) and animation
+interpolation and timing (`2a45f16`, `6ef8442`, `48635df`).
+`Margins::horizontal`, `vertical` and `apply_to` saturate.
+
+Two commits in the table are no longer guarded as separate changes. The line
+that `757d16c` changed is gone: curve markers are placed by the `LineChart`
+transform. The `u32::MAX` skip of `5f42114` is now part of the rule that leaves
+out any heatmap cell with a side over `i32::MAX`. Removing that rule makes
+`regression_bordered_cell_wider_than_i32_max` fail, but no test is specific to
+`5f42114`. The message of `6f98c4e` also records that undoing the scatter
+clamp of `f3f3261` breaks no test.
+
+### Findings
+
+State of each finding of the check at `d1fd5d3a`, updated for later commits.
+`MAX` and `MIN` are `i32::MAX` and `i32::MIN`. "Helper" means a public function
+that no chart `draw` was found to call.
+
+| Site | Input | State now | Commit; test |
+|------|-------|-----------|--------------|
+| `ChartRenderer::draw_grid` (helper) | spacing 0; huge area | fixed | `ad2e7db`; `render_line_patterns` |
+| `ChartRenderer::draw_circle` (helper) | centre at a limit, radius `>= 2^31` | fixed | `c85efae`; `render_extreme_sizes` |
+| gradient fills (helper) | diagonal gradient, 0x0 rectangle | fixed | `3af1191`; no test of this exact input |
+| linear and radial gradient fills (helper) | 10x10 at `(MAX-5, MAX-5)` | fixed | `8159e2b`; `render_fill_limits` |
+| `RadialSpan::new` (helper) | width 100,000,000; height 2,000,000,000 | fixed | `8159e2b`; `render_fill_limits` |
+| radial gradient (helper) | `u32::MAX` x 1 hung | fixed | `8159e2b`; `render_fill_limits` |
+| gradient and pattern loops (helper) | a side of 2e9 hung | fixed | `8159e2b`; `render_fill_limits` |
+| `clear_area` loop (helper) | 2e9 rows | fixed | solid fills do not loop; `render_rect_text_limits` |
+| `clear_area`, solid `draw_filled_rectangle` (helper) | `(MAX-5, 0, 10, 10)`; width `u32::MAX` | fixed | `f5c2140`; `render_rect_text_limits` |
+| `PrimitiveRenderer::draw_triangle`, `draw_diamond` (chart markers) | extreme centre or size | fixed | `c85efae`, `c9f850e` (outlines and solid fills at the limits); `render_extreme_sizes`, `render_marker_limits` |
+| `ClippingRenderer` (helper) | bounds or lines at the limits | fixed | `445c835`, `c85efae`; `render_primitives` |
+| `TextRenderer::draw_centered_text` (helper) | container at `(MAX, MAX)`; size `u32::MAX` at `(MIN, MIN)` | fixed | `f5c2140`; `render_rect_text_limits` |
+| `AnimationFrameRenderer::update` (helper) | deltas past `u32::MAX` | fixed | `be164fa`, `4f19db0`; `render_frame_pacing`, `render_frame_clock_wrap` |
+| anti-aliased shapes (anti-aliased charts) | far-away or non-finite coordinates | fixed | `7449ad8`; `aa_extreme_coords` |
+| `EPaperRenderer`, batch mode (helper) | rectangles and lines at the limits | fixed | `3d78f26`; `epaper_limits` |
+| `calculate_cumulative`, integer `Y` | sum past `MAX` | documented limit | see [Open limits](#open-limits) |
+| stacked line outline | `line_width` 20 across 1200x800 | fixed | `55da57f`; `robustness_stacked` |
+| `DataBounds::width`, `height` | range `MIN..MAX` | documented limit | see [Open limits](#open-limits) |
+| axis and grid lines | next to the limits | fixed | `329a2d3`, `bfc8ce6`; `robustness_axes` |
+| `draw_highlight` | next to the limits | fixed | `ba88607`; `robustness_interaction` |
+| legend line symbols | next to the limits | fixed | `1cb4048`; `robustness_legend` |
+| bar rectangle fills | next to the limits; huge sides | fixed | `robustness_bar` |
+| heatmap rectangle fills | next to the limits; huge sides | fixed | `robustness_heatmap` |
+| legend backgrounds | next to the limits | fixed | `legend_background_extreme` |
+| pie background fill | viewport past `MAX` or wider than `MAX` | fixed | `67a0fed`; `robustness_pie` |
+| pie title | viewport `(MAX-100, MAX-100, 240, 240)` | fixed (title left out) | `67a0fed`; `robustness_pie` |
+| scatter background fill | as the pie background | fixed | `d192c03`; `robustness_scatter` |
+| `lerp_f32` | `f32::MIN` to `f32::MAX` at progress 0 | fixed | `18f9c55`; `animation_end_values` |
+| scatter bubble size | y from `f32::MIN` to `f32::MAX` (wrong sizes) | fixed | `f7861a2`; `robustness_scatter` |
+| scatter `ValueBased` colours | the same span (one colour) | fixed | `1b7e3db`; `robustness_scatter` |
+
+### Viewports past `i32::MAX`
+
+240x240 viewports at `(MAX-239, 0)`, `(0, MAX-239)` and `(MAX-100, MAX-100)`,
+run on the change that became `9215bc5`. No module panicked. "No panic" does not mean that anything is
+visible there.
+
+| Module | Result |
+|--------|--------|
+| Line, animated and anti-aliased line | no panic; nothing is drawn beyond ±2^20 |
+| Curve | no panic |
+| Bar | no panic |
+| Stacked bars and lines | no panic; areas beyond 2^30 are treated as empty |
+| Pie, donut | no panic (after `67a0fed`) |
+| Scatter, bubble | no panic (after `d192c03`) |
+| Gauge | no panic |
+| Box plot, error bars, heatmap | no panic |
+| Axes and grids | no panic; tick labels placed beyond ±2^29 are not drawn |
+| Legends | no panic; the on-screen part of an area crossing `MAX` may be missing |
+| Dashboard | no panic; some tests ignore the chart draw result |
+
+`PAST_LIMIT_VIEWPORTS` and `CLIPPING_VIEWPORTS` in
+`tests/robustness_support/mod.rs` both write these three out; change both
+together. Pie, scatter and axes have their own lists, which include them.
+
+### Open limits
+
+| Where | Input | Effect |
+|-------|-------|--------|
+| `StackedData::calculate_cumulative` with integer `T::Y` | sum past `i32::MAX` | overflow in debug builds (documented; the generic bound has no checked add) |
+| `DataBounds::width`, `height` (incl. `IntBounds`) | `max - min` past `i32::MAX` | overflow in debug builds (documented) |
+
+embedded-graphics itself overflows on large geometry, so the crate has to skip,
+clip or clamp before calling it, and any new draw path needs the same care:
+
+* a `Rectangle` whose size, or corner plus size, exceeds `i32::MAX` panics when
+  offset or intersected;
+* `Circle` and `Line` double coordinates in `i32`, so they fail from about
+  `2^29` to `2^30`;
+* a thick `Line` squares a product of width and length;
+* sizes around `2^15` can already overflow when squared inside a primitive.
+
+Calling these primitives directly with such values can still panic.
+
+### Missing error variant
+
+No fix added or required a variant. `calculate_cumulative` returns
+`DataError::InvalidDataPoint` for non-finite input, and `DataError::BufferFull`
+for layers of different lengths (both inside `ChartError::DataError`). A
+`LengthMismatch` variant would be clearer for the second; it belongs with the
+error-type work.
+
+### Behaviour that differs from the tables above (no panic)
+
+* A NaN gauge value shows no needle or the minimum.
+* Legend labels that are too long return `Err`; they are not truncated.
+* A heatmap with only NaN cells and no fixed range returns
+  `InvalidConfiguration` if a cell fits.
+* `Viewport::with_zoom(NaN)` stores NaN.
+* Grid cells can be positioned outside the viewport, with zero size, when the
+  spacing is wider than the viewport.
+* Grids have no empty-viewport guard (not tested).
+* `InterpolationIter` with `u32::MAX` subdivisions is finite but very long; the
+  caller must bound it. Filling a huge area costs time in proportion to it.
+
+### Not covered by the property tests
+
+Legend `hit_test` (no type implements it). The streaming clock-overflow test is
+weak: with `N == 1` it never reaches the overflow. The backend variants leave
+out `anti-aliasing` and, having no `color-support`, the colour blends.
+
+### Ignored tests
+
+No `tests/robustness_*.rs` test is ignored. Elsewhere, in a separate full run
+at commit `12e83cb`, `cargo test` ignored 34 tests and
+`cargo test --all-features` 51; each states its reason. R2 is still not met everywhere: `chart_viewport_containment` keeps
+ignored cases for a pie title wider than a small viewport and a default gauge
+radius larger than the viewport.
