@@ -164,14 +164,15 @@ SysTick is off. Painting measures the stack the run used, not a static bound.
 ## Grid and in-place stacked rows
 
 Measured with `scripts/stack_usage_charts.sh` on main at `18bdcf4c`,
-floating-point backend, QEMU 8.2.2 (`mps2-an505`). These are figures from QEMU,
-not from a board.
+floating-point backend, QEMU 8.2.2 (`mps2-an505`); the three grid rows with the
+later commit "fix: draw minor ticks over the whole axis". These are figures from
+QEMU, not from a board.
 
 | Scenario | rustc 1.101.0 | rustc 1.88.0 | Frame FNV-1a | Lit pixels |
 |---|---:|---:|---|---:|
-| `linetickgrid` | 4792 | 4848 | dca69d28 | 1362 |
-| `linedatagrid` | 4792 | 4848 | 0b725ff0 | 1606 |
-| `scattertickgrid` | 4824 | 4896 | b5a3758c | 1242 |
+| `linetickgrid` | 4864 | 4896 | dca69d28 | 1362 |
+| `linedatagrid` | 4864 | 4896 | 0b725ff0 | 1606 |
+| `scattertickgrid` | 4896 | 4936 | b5a3758c | 1242 |
 | `stackedbarinplace` | 17496 | 17372 | 09515dbc | 2412 |
 | `stackedlineinplace` | 18200 | 18200 | 06baf102 | 3837 |
 | *Setup before the draw call, bars* | 19524 | 19532 | | |
@@ -209,7 +210,8 @@ wrapper.
 ## Baseline
 
 The scenarios of the main image, measured on main at `18bdcf4c`, rustc
-1.101.0, embedded-graphics 0.8.2, QEMU 8.2.2:
+1.101.0, embedded-graphics 0.8.2, QEMU 8.2.2; `legendaxesgrid` with the later
+commit "fix: draw minor ticks over the whole axis":
 
 | Scenario | Peak stack (bytes) | Frame FNV-1a | Lit pixels |
 |---|---:|---|---:|
@@ -221,7 +223,7 @@ The scenarios of the main image, measured on main at `18bdcf4c`, rustc
 | heatmap8x4 | 552 | b6116325 | 256 |
 | boxplot5 | 592 | 88214740 | 712 |
 | errorbars8 | 4772 | 94d7cbc6 | 249 |
-| legendaxesgrid | 5176 | cd32200d | 771 |
+| legendaxesgrid | 5248 | cd32200d | 771 |
 | dashboard2x2 | 4908 | 918a1b9a | 1100 |
 
 Two pictures differ from those of the commit that added this crate (`abb5b93f`):
