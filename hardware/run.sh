@@ -188,6 +188,8 @@ clean() {
         gsub(/\033\][^\007]*\007/, "")
         gsub(/\033[()][A-Za-z0-9]/, "")
         gsub(/\033[=>78]/, "")
+        # A fault can cut off the line being printed: give its word a piece of its own.
+        gsub(/PANIC|HARDFAULT/, "\r&")
         n = split($0, part, "\r")
         for (i = 1; i <= n; i++) {
             s = part[i]
@@ -395,7 +397,8 @@ usbip_port=
 session_pid=
 reader_pid=
 work=
-# The line of the last END seen; a fault below it belongs to the current boot.
+# The line of the last END seen, before the first one of the last READY; a fault
+# below it belongs to the current boot.
 last_end=
 ready= # the READY lines of the latest boot, once seen
 
@@ -811,6 +814,8 @@ run_mode() {
         END { for (i = 1; i <= n; i++) print line[i] }' "$work/clean")
     if [ -n "$ready" ]; then
         printf '%s\n' "$ready"
+        # A fault after READY, before the first command, ends the session too.
+        last_end=$(awk '/^READY/ { n = NR } END { print n }' "$work/clean")
         named=$(grep -m 1 ' board=' <<<"$ready" || head -n 1 <<<"$ready")
         case " $named " in
         *" board=$board "*) ;;

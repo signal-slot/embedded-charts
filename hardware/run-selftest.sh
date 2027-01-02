@@ -91,6 +91,9 @@ grep -v 'RUN board' "$log" >"$tmp/norun.log"
 { cat "$log"; echo '12:00:00.123: PANIC'; } >"$tmp/panic-time.log"
 # The board was reset and everything repeated in the same log.
 { echo 'Terminal> PANIC src/main.rs:1'; cat "$log"; } >"$tmp/panic-reset.log"
+# The fault cut off the line being printed: its word is glued to what was sent.
+{ cat "$log"; echo 'INFO us=12PANIC at src/main.rs:1:1: late'; } >"$tmp/panic-glued.log"
+{ cat "$log"; echo 'INFO us=12HARDFAULT pc=00001234'; } >"$tmp/fault-glued.log"
 { cat "$log"; echo 'HARDFAULT pc=00001234 lr=00005678 cfsr=00008200 bfar=deadbeef frame=20005f00'; } >"$tmp/fault.log"
 { cat "$log"; echo 'ERR draw failed'; echo END; } >"$tmp/draw-frdm.log"
 { cat "$log"; echo 'ERR draw failed i=0'; echo 'END n=0'; } >"$tmp/draw-m5.log"
@@ -189,6 +192,9 @@ for a in "${awks[@]}"; do
     broken "a PANIC line" panic '^ERROR the firmware stopped: PANIC$'
     broken "a PANIC line behind a timestamp" panic-time '^ERROR the firmware stopped: PANIC$'
     broken "a PANIC line, then a full rerun" panic-reset '^ERROR the firmware stopped: PANIC src/main.rs:1$'
+    broken "PANIC glued to a cut-off line" panic-glued \
+        '^ERROR the firmware stopped: PANIC at src/main.rs:1:1: late$'
+    broken "HARDFAULT glued to a cut-off line" fault-glued '^ERROR the firmware stopped: HARDFAULT pc=00001234$'
     for m in 0 1; do
         for form in "${forms[@]}"; do
             for at in before inside after; do
@@ -812,6 +818,17 @@ EOF
             fi
         done
     done
+    # A firmware that panics between READY and the first command answers
+    # nothing: the panic is reported at once, not after RUN_CMD_TIMEOUT.
+    early='PANIC at src/main.rs:1:1: early'
+    SECONDS=0
+    fwrun "run: a panic before the first command" 2 "$ready\n$early" "the firmware panicked: $early" list \
+        FW_MODE=hang FW_BOOT="$ready\n$early\n" RUN_CMD_TIMEOUT=40
+    if [ "$SECONDS" -lt 20 ] && [ ! -e "$tmp/fw.got" ]; then
+        pass "run: a panic before the first command: stopped long before RUN_CMD_TIMEOUT, nothing sent"
+    else
+        fail "run: a panic before the first command: took ${SECONDS}s or a command was sent"
+    fi
     # probe-rs 0.32.0 catches a hard fault or a reset itself, and notices a
     # lockup: it prints this, not the firmware's HARDFAULT line, and exits.
     caught='Firmware exited unexpectedly: Exception'
