@@ -382,13 +382,14 @@ FNR == 1 {
 
 {
     gsub(/\033\[[0-9;?]*[A-Za-z@~]/, "")
-    # A fault can cut off the line being printed: give its word a piece of its
-    # own. Not in a comment, which with bare CR line ends is only a part of $0.
+    # A fault can cut off the line being printed: give its word, or the message
+    # of probe-rs, a piece of its own. Not in a comment, which with bare CR line
+    # ends is only a part of $0.
     pieces = split($0, piece, "\r")
     line = ""
     for (p = 1; p <= pieces; p++) {
         s = piece[p]
-        if (s !~ /^#/) gsub(/PANIC|HARDFAULT/, "\r&", s)
+        if (s !~ /^#/) gsub(/PANIC|HARDFAULT|Firmware exited unexpectedly:|Run loop exited due to a locked up core/, "\r&", s)
         line = line s "\r"
     }
     pieces = split(line, piece, "\r")

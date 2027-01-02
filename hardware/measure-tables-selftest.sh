@@ -139,6 +139,31 @@ sed 's/^ERR draw failed$/ERR bad value\nEND\nERR bad count/' "$frdmfail" >"$tmp/
 { cat "$frdm"; echo 'us=12PANIC panicked at src/main.rs:1'; } >"$tmp/gluedend.log"
 # The same with bare CR line ends: the first line, a comment, is then not alone.
 tr -d '\r' <"$tmp/gluedend.log" | tr '\n' '\r' >"$tmp/gluedcr.log"
+# A probe-rs stop line glued to a cut line, inside the first block (above its
+# third RUN line) and after the last END. A "Error: " before the message has a
+# space, so only a cut RUN line shows that one.
+stops=('Firmware exited unexpectedly: Exception'
+    'Run loop exited due to a locked up core'
+    'Error: Run loop exited due to a locked up core')
+third=$(grep -n '^RUN scn=' "$frdm" | sed -n '3s/:.*//p')
+cutrun=$(grep -m 1 '^RUN scn=' "$frdm" | cut -c 1-60)
+for m in 0 1; do
+    L="us=12${stops[m]}" awk -v n="$third" 'NR == n { print ENVIRON["L"] } { print }' \
+        "$frdm" >"$tmp/stop$m-inside.log"
+    { cat "$frdm"; echo "us=12${stops[m]}"; } >"$tmp/stop$m-after.log"
+done
+for m in 0 1 2; do
+    L="$cutrun${stops[m]}" awk -v n="$third" 'NR == n { print ENVIRON["L"]; next } { print }' \
+        "$frdm" >"$tmp/cutrun$m-inside.log"
+    { cat "$frdm"; echo "$cutrun${stops[m]}"; } >"$tmp/cutrun$m-after.log"
+done
+# Bare CR line ends, the first line is a comment.
+for f in stop0-inside stop0-after stop1-inside stop1-after; do
+    tr -d '\r' <"$tmp/$f.log" | tr '\n' '\r' >"$tmp/$f-cr.log"
+done
+# A comment that only quotes the messages is no fault.
+{ cat "$frdm"; printf '# us=12%s\n' "${stops[@]}"; } >"$tmp/quoted.log"
+
 # READY lines of the wrong board: instead of the right ones, or as well.
 sed 's/^READY .*/READY board=m5stack-core-basic backend=floating-point/' "$frdm" >"$tmp/frdmasm5.log"
 sed 's/^READY .*/READY frdm-mcxa153/' "$m5" >"$tmp/m5asfrdm.log"
@@ -659,6 +684,18 @@ for a in "${awks[@]}"; do
     has "PANIC glued to a cut line: warning" '- WARNING: the firmware panicked at '
     run "PANIC glued to a cut line, bare CR" 1 "${t[@]}" "$tmp/gluedcr.log"
     has "PANIC glued to a cut line, bare CR: warning" '- WARNING: the firmware panicked at '
+    for c in stop0 stop1 cutrun0 cutrun1 cutrun2 stop0-cr stop1-cr; do
+        case $c in
+        *-cr) inside=$tmp/${c%-cr}-inside-cr.log after=$tmp/${c%-cr}-after-cr.log ;;
+        *) inside=$tmp/$c-inside.log after=$tmp/$c-after.log ;;
+        esac
+        run "glued probe-rs $c inside a block" 1 "${t[@]}" "$inside"
+        has "glued probe-rs $c inside a block: refused" ': probe-rs stopped the firmware'
+        run "glued probe-rs $c after the last END" 1 "${t[@]}" "$after"
+        has "glued probe-rs $c after the last END: warning" '- WARNING: probe-rs stopped the firmware at '
+    done
+    run "comment quoting the probe-rs messages" 0 "${t[@]}" "$tmp/quoted.log"
+    hasnt "comment quoting the probe-rs messages: no fault" 'probe-rs stopped'
 
     # ------------------------------------------------- READY of another board
     run "FRDM blocks after an M5 READY" 1 "${t[@]}" "$tmp/frdmasm5.log"
