@@ -59,9 +59,15 @@
 #   line-axes-clone
 #                  the chart of line-axes, given clones of its axes; the axes are
 #                  also passed to GridSystem::draw_with_axes
+#   grid-axes      the lines of GridSystem::draw_with_axes for an x and a y
+#                  LinearAxis, without a chart
+#   grid-x-axis    the program of grid-axes with the x axis only
+#   gauge-title    the gauge chart of `gauge` with the title "Temperature"
 #
 # line-title, scatter-title and line-axes-clone are there to catch code of
-# switched-off chart options being linked again.
+# switched-off chart options being linked again. grid-x-axis is there to catch
+# the code for the direction of a missing axis being linked, for example when
+# the tick line function of the grid is forced out of line.
 #
 # line-axes, line-axes-grid, line-axes-clone, legend and compact-legend draw
 # text, so they link the FONT_6X10 bitmap. Their labels or axis limits are read
@@ -146,12 +152,12 @@ programs=(line line-twice bar line-bar-pie scatter gauge line-gauge line-scatter
     curve stacked-bar stacked-line heatmap box-plot error-bar line-aa
     line-axes legend compact-legend dashboard dashboard-all box-plot-range
     box-plot-two error-bar-two line-grid line-axes-grid heatmap-two line-title
-    scatter-title line-axes-clone)
+    scatter-title line-axes-clone grid-axes grid-x-axis gauge-title)
 # The programs that need a library feature, as FEATURE:PROGRAM.
 feature_programs=(stacked-bars:stacked-bar stacked-lines:stacked-line
     heatmap:heatmap box-plot:box-plot error-bars:error-bar anti-aliasing:line-aa
     box-plot:box-plot-range box-plot:box-plot-two error-bars:error-bar-two heatmap:heatmap-two
-    scatter:scatter-title)
+    scatter:scatter-title gauge:gauge-title)
 max_names=()
 max_targets=()
 max_opts=()
@@ -1109,6 +1115,62 @@ program line-axes-clone <<'EOF'
         &mut fb,
     ));
     let _ = black_box(line.draw(&data, &config, common::viewport(), &mut fb));
+EOF
+
+program grid-axes <<'EOF'
+    use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
+    use embedded_charts::grid::GridSystem;
+    let _ = &config; // Its draw call takes no configuration.
+    let x_axis = LinearAxis::new(
+        0.0,
+        black_box(15.0),
+        AxisOrientation::Horizontal,
+        AxisPosition::Bottom,
+    );
+    let y_axis = LinearAxis::new(
+        0.0,
+        black_box(10.0),
+        AxisOrientation::Vertical,
+        AxisPosition::Left,
+    );
+    let _ = black_box(GridSystem::<BinaryColor>::new().draw_with_axes(
+        common::viewport(),
+        Some(&x_axis),
+        Some(&y_axis),
+        &mut fb,
+    ));
+EOF
+
+program grid-x-axis <<'EOF'
+    use embedded_charts::axes::{AxisOrientation, AxisPosition, LinearAxis};
+    use embedded_charts::grid::GridSystem;
+    let _ = &config; // Its draw call takes no configuration.
+    let x_axis = LinearAxis::new(
+        0.0,
+        black_box(15.0),
+        AxisOrientation::Horizontal,
+        AxisPosition::Bottom,
+    );
+    let _ = black_box(GridSystem::<BinaryColor>::new().draw_with_axes(
+        common::viewport(),
+        Some(&x_axis),
+        None::<&LinearAxis<f32, BinaryColor>>,
+        &mut fb,
+    ));
+EOF
+
+program gauge-title <<'EOF'
+    let Ok(gauge) = GaugeChart::<BinaryColor>::builder()
+        .radius(30)
+        .with_title("Temperature")
+        .build()
+    else {
+        loop {}
+    };
+    // A gauge takes a series of one value.
+    let mut value: StaticDataSeries<Point2D, 1> = StaticDataSeries::new();
+    let _ = value.push(Point2D::new(0.0, black_box(75.0)));
+    let _ = black_box(gauge.draw(&value, &config, common::viewport(), &mut fb));
 EOF
 
 # Flags and profile overrides from the environment would change the sizes; an

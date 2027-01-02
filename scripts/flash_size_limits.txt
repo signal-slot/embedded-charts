@@ -136,6 +136,18 @@ line-axes-clone:thumbv6m-none-eabi:s 20092  # measured 19964
 line-axes-clone:thumbv6m-none-eabi:z 21024  # measured 20896
 line-axes-clone:thumbv7em-none-eabihf:s 16372  # measured 16244
 line-axes-clone:thumbv7em-none-eabihf:z 17540  # measured 17412
+grid-axes:thumbv6m-none-eabi:s 10576  # measured 10448
+grid-axes:thumbv6m-none-eabi:z 10212  # measured 10084
+grid-axes:thumbv7em-none-eabihf:s 7524  # measured 7396
+grid-axes:thumbv7em-none-eabihf:z 7168  # measured 7040
+grid-x-axis:thumbv6m-none-eabi:s 7708  # measured 7580
+grid-x-axis:thumbv6m-none-eabi:z 7756  # measured 7628
+grid-x-axis:thumbv7em-none-eabihf:s 5332  # measured 5204
+grid-x-axis:thumbv7em-none-eabihf:z 5264  # measured 5136
+gauge-title:thumbv6m-none-eabi:s 16388  # measured 16260
+gauge-title:thumbv6m-none-eabi:z 16208  # measured 16080
+gauge-title:thumbv7em-none-eabihf:s 12908  # measured 12780
+gauge-title:thumbv7em-none-eabihf:z 12900  # measured 12772
 
 toolchain rustc 1.88.0 (6b00bc388 2025-06-23)
 line:thumbv6m-none-eabi:s 7072  # measured 6944
@@ -254,3 +266,15 @@ line-axes-clone:thumbv6m-none-eabi:s 20756  # measured 20628
 line-axes-clone:thumbv6m-none-eabi:z 22488  # measured 22360
 line-axes-clone:thumbv7em-none-eabihf:s 16924  # measured 16796
 line-axes-clone:thumbv7em-none-eabihf:z 18664  # measured 18536
+grid-axes:thumbv6m-none-eabi:s 10956  # measured 10828
+grid-axes:thumbv6m-none-eabi:z 10568  # measured 10440
+grid-axes:thumbv7em-none-eabihf:s 7780  # measured 7652
+grid-axes:thumbv7em-none-eabihf:z 7364  # measured 7236
+grid-x-axis:thumbv6m-none-eabi:s 8096  # measured 7968
+grid-x-axis:thumbv6m-none-eabi:z 8056  # measured 7928
+grid-x-axis:thumbv7em-none-eabihf:s 5616  # measured 5488
+grid-x-axis:thumbv7em-none-eabihf:z 5492  # measured 5364
+gauge-title:thumbv6m-none-eabi:s 16888  # measured 16760
+gauge-title:thumbv6m-none-eabi:z 16708  # measured 16580
+gauge-title:thumbv7em-none-eabihf:s 13220  # measured 13092
+gauge-title:thumbv7em-none-eabihf:z 13156  # measured 13028
