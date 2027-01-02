@@ -133,7 +133,7 @@ stops=(
     'Firmware exited unexpectedly: Exception'
     'Error: Run loop exited due to a locked up core'
 )
-forms=(plain colour prefix)
+forms=(plain colour prefix glued)
 for m in 0 1; do
     for form in "${forms[@]}"; do
         case $form in
@@ -141,11 +141,15 @@ for m in 0 1; do
         # Codes around the line and inside the words that are looked for.
         colour) line="${esc}[1m${esc}[31m${stops[m]/ed /ed${esc}[0m ${esc}[33m}${esc}[0m"$'\r' ;;
         prefix) line="Terminal>  WARN probe_rs::cmd::run: ${stops[m]}" ;;
+        # The fault cut off the line being printed.
+        glued) line="us=12${stops[m]#Error: }" ;;
         esac
         { printf '%s\n' "$line"; cat "$log"; } >"$tmp/stop$m-$form-before.log"
         L=$line awk '/name=pie5/ { print ENVIRON["L"] } { print }' "$log" >"$tmp/stop$m-$form-inside.log"
         { cat "$log"; printf '%s\n' "$line"; } >"$tmp/stop$m-$form-after.log"
     done
+    # The same with bare CR line ends.
+    sed 's/\r$//' "$tmp/stop$m-glued-after.log" | tr '\n' '\r' >"$tmp/stop$m-barecr-after.log"
 done
 
 # Every awk on the machine, through an `awk` early in PATH.
@@ -198,8 +202,10 @@ for a in "${awks[@]}"; do
     for m in 0 1; do
         for form in "${forms[@]}"; do
             for at in before inside after; do
+                want=${stops[m]}
+                [ "$form" != glued ] || want=${want#Error: }
                 broken "probe-rs message $m, $form, $at the block" "stop$m-$form-$at" \
-                    "^ERROR probe-rs stopped the firmware: ${stops[m]}\$"
+                    "^ERROR probe-rs stopped the firmware: ${want}\$"
                 if grep -qx 'check frdm-mcxa153: 3 match, 0 bad (0 missing), 1 errors' "$tmp/out"; then
                     pass "[$a] probe-rs message $m, $form, $at: counted as one error"
                 else
@@ -207,6 +213,10 @@ for a in "${awks[@]}"; do
                 fi
             done
         done
+    done
+    for m in 0 1; do
+        broken "probe-rs message $m, glued, bare CR, after the block" "stop$m-barecr-after" \
+            "^ERROR probe-rs stopped the firmware: ${stops[m]#Error: }\$"
     done
     broken "a HARDFAULT line" fault '^ERROR the firmware stopped: HARDFAULT pc=00001234 '
     broken "ERR draw failed (MCXA153)" draw-frdm '^ERROR failed run: ERR draw failed$'
