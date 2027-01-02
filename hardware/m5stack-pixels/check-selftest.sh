@@ -202,7 +202,9 @@ signal() {
     rm -f "$tmp/stub.pid"
     # Job control, so that SIGINT is not ignored in the background.
     set -m
-    (cd "$root" && exec env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR -u PIXEL_TRACE \
+    # bash cannot trap a signal that was ignored when it started, as under nohup
+    # (a CI runner may be started so): check.sh gets the default actions.
+    (cd "$root" && exec env --default-signal=HUP,INT,TERM -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR -u PIXEL_TRACE \
         PATH="$tmp/bin:$PATH" TMPDIR="$tmp/scratch" STUB_PID="$tmp/stub.pid" "$@" \
         bash "$a/check.sh" >/dev/null 2>&1) &
     pid=$!
