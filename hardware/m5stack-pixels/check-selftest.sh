@@ -69,6 +69,9 @@ expect "trace cut between lines" 2 'cut trace' compare "$tmp/cut-lines.trace"
 "$tool" synth "$tmp/outside.trace" --outside
 expect "pixel outside the panel" 1 '^pixels outside the panel: 1$' compare "$tmp/outside.trace"
 
+"$tool" synth "$tmp/dark.trace" --dark
+expect "backlight off" 1 '^backlight off at the end \(GPIO32 low\): 1$' compare "$tmp/dark.trace"
+
 # The largest address window a trace can set: 0x10000 columns and rows. Two
 # pixels go into the label strip, which is not compared.
 register() {
