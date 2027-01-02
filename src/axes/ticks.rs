@@ -103,8 +103,9 @@ impl LinearTickGenerator {
                 all_majors.clone(),
                 min,
                 max,
-                self.minor_tick_ratio,
-                max_ticks.saturating_sub(kept_majors),
+                self.minor_tick_ratio as i8,
+                // Far more than the minor ticks of 32 major ones
+                max_ticks.saturating_sub(kept_majors).min(u16::MAX.into()) as u16,
             )
         } else {
             None
@@ -149,7 +150,7 @@ fn step_of<T: AxisValue>(step: f32) -> f32 {
 }
 
 /// How many multiples of the step are tried for the major ticks of one axis.
-const MAX_ITERATIONS: u32 = 128;
+const MAX_ITERATIONS: u8 = 128;
 
 /// Major ticks of a [`LinearTickGenerator`], produced lazily: the value and
 /// the number of the tick, which counts the steps from zero.
@@ -165,9 +166,9 @@ enum MajorTicks<T> {
         max: T,
         step: f32,
         /// [`whole_inverse`] of `step`, for all ticks
-        inverse: Option<f32>,
-        iterations: u32,
-        emitted: usize,
+        inverse: f32,
+        iterations: u8,
+        emitted: u8,
         /// The last tick that was returned
         last: Option<T>,
     },
@@ -253,7 +254,7 @@ impl<T: AxisValue> MajorTicks<T> {
 /// number comes back as [`NO_NUMBER`] if `T` holds another value instead: 255
 /// for tick 5 of step 100 in a type that wraps a `u8`. `inverse` is the
 /// [`whole_inverse`] of `step`.
-fn tick_at<T: AxisValue>(min: T, number: i32, step: f32, inverse: Option<f32>) -> Option<(T, i32)> {
+fn tick_at<T: AxisValue>(min: T, number: i32, step: f32, inverse: f32) -> Option<(T, i32)> {
     if min.whole_value().is_some() {
         // Exact, also from 2^24 on, where f32 has only some whole numbers.
         // A step above the range of i32 has no tick but zero.
@@ -286,22 +287,26 @@ fn tick_at<T: AxisValue>(min: T, number: i32, step: f32, inverse: Option<f32>) -
 /// to a step of 1e-10, `f32` holds that integer exactly, so the division gives
 /// the `f32` nearest to the decimal value: tick 3 of step 0.1 is `0.3`, and the
 /// last tick is not lost to a sum just above `max`.
-fn tick_value(index: f32, step: f32, inverse: Option<f32>) -> f32 {
-    match inverse {
-        Some(inverse) => index / inverse,
-        None => index * step,
+fn tick_value(index: f32, step: f32, inverse: f32) -> f32 {
+    // As bits: a float comparison is a call without an FPU
+    if inverse.to_bits() != 0 {
+        index / inverse
+    } else {
+        index * step
     }
 }
 
-/// The integer that a step below 1 is one over, for [`tick_value`].
-fn whole_inverse(step: f32) -> Option<f32> {
+/// The integer that a step below 1 is one over, for [`tick_value`]; 0 if there
+/// is none.
+fn whole_inverse(step: f32) -> f32 {
     if step < 1.0 {
         let inverse = floor_f32(1.0 / step + 0.5);
         // The inverse of a step below about 3e-39 is not finite
-        inverse.is_finite().then_some(inverse)
-    } else {
-        None
+        if inverse.is_finite() {
+            return inverse;
+        }
     }
+    0.0
 }
 
 impl<T: AxisValue> Iterator for MajorTicks<T> {
@@ -331,7 +336,7 @@ impl<T: AxisValue> Iterator for MajorTicks<T> {
             } => {
                 // Safety limits: at most 32 ticks and a bounded search
                 while *emitted < 32 && *iterations < MAX_ITERATIONS {
-                    let number = first.saturating_add(*iterations as i32);
+                    let number = first.saturating_add(i32::from(*iterations));
                     *iterations += 1;
                     let Some((value, number)) = tick_at(*min, number, *step, *inverse) else {
                         continue;
@@ -370,17 +375,17 @@ struct MinorTicks<T> {
     last: Option<T>,
     /// Number of the next minor tick, counted from `tick`: `-ratio..=-1`
     /// before the first major tick, `1..=ratio` after each one
-    index: i32,
-    ratio: i32,
+    index: i8,
+    ratio: i8,
+    /// How many more minor ticks may be produced
+    remaining: u16,
     minor_step: f32,
     min: T,
     max: T,
-    /// How many more minor ticks may be produced
-    remaining: usize,
 }
 
 impl<T: AxisValue> MinorTicks<T> {
-    fn new(mut majors: MajorTicks<T>, min: T, max: T, ratio: usize, limit: usize) -> Option<Self> {
+    fn new(mut majors: MajorTicks<T>, min: T, max: T, ratio: i8, limit: u16) -> Option<Self> {
         let (tick, _) = majors.next()?;
         let (second, _) = majors.clone().next()?;
         // The step between the first two major ticks sets the minor step
@@ -390,9 +395,9 @@ impl<T: AxisValue> MinorTicks<T> {
             tick,
             next_tick: Some(tick),
             last: None,
-            index: -(ratio as i32),
-            ratio: ratio as i32,
-            minor_step: major_step / (ratio + 1) as f32,
+            index: -ratio,
+            ratio,
+            minor_step: major_step / f32::from(ratio + 1),
             min,
             max,
             remaining: limit,
@@ -437,7 +442,7 @@ impl<T: AxisValue> Iterator for MinorTicks<T> {
                 self.last = Some(self.tick);
                 self.index = 1;
             }
-            let offset = self.minor_step * self.index as f32;
+            let offset = self.minor_step * f32::from(self.index);
             self.index += 1;
 
             let value = match self.tick.whole_value() {
