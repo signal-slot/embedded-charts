@@ -15,7 +15,9 @@ size, not measured).
 
 ## 1. Setup
 
-Both boards sit behind USB/IP adapters. Attach, then flash once.
+Both boards sit behind USB/IP adapters. Attach, then flash once. A command
+block in this file that changes directory starts in the repository root; go
+back there afterwards, because the `hardware/...` commands expect it.
 
 | Board | Adapter | Attach |
 |---|---|---|
@@ -252,6 +254,21 @@ that can be lost without any `ERR`. Save the full terminal log. A log made by
 `hardware/run.sh` has both of the FRDM's `READY` lines, so it names the math
 backend; set `RUN_RAWLOG=<file>` to keep the raw output as well.
 
+The `std` line near the top of each block draws the standard charts and prints
+one `RUN board=...` line for each. `hardware/run.sh check` compares these lines,
+and no `RUN scn=...` line, with the host, so run it on every saved log, from the
+repository root:
+
+```sh
+hardware/run.sh check frdm-mcxa153 frdm.log
+hardware/run.sh check m5stack-core-basic m5.log
+```
+
+It exits 1 on a log without these lines, and on a run that stopped or was cut
+off. `measure-tables.sh` (section 5) compares no checksum with the host. The
+`RUN scn=...` lines have their own check, see "Checking the log against the
+host" below.
+
 Keep the whole terminal log, with the commands and the replies; do not cut out
 the `RUN` lines. `hardware/run.sh` writes the replies to stdout and echoes the
 commands (`> run 25`) to stderr, so keep stderr too, for example with
@@ -262,6 +279,7 @@ commands (`> run 25`) to stderr, so keep stderr too, for example with
 ```
 help
 list
+std
 scn k_sqrt
 opt sqrt off
 run 25
@@ -306,6 +324,7 @@ for every other scenario it is FNV-1a over the 1024 bytes of the 128x64 frame
 ```
 help
 list
+std
 scn k_sqrt
 opt platform native
 run 25
@@ -362,20 +381,37 @@ the kernels it hashes result bits or pixels. The M5 prints no stack or `lit` fie
 firmware draws the label `<scn> <platform> <renderer> fnv=<8 hex>` in the top
 16 rows of the panel.
 
-**Camera (tailvision-02, once the Core Basic is plugged in).** After the last
-`run` of each block, take one frame of the panel and read the label. It must
-equal the scenario, `platform`, `renderer` and `fnv` of the last RUN line.
-Record the result in the "Label read on the panel" column.
+**Panel label (Core Basic).** After the last `run` of each block (one
+`run <n>`), read the label on the panel yourself. It must equal the scenario,
+`platform`, `renderer` and `fnv` of the last RUN line. Record the result in the
+"Label read on the panel" column. The camera (tailvision-02) cannot do this: it
+shows the label as a line of text that cannot be read (see
+[CAMERA.md](CAMERA.md), "Resolution and format").
 
 An `ERR ...` line is a result too: record it and do not retry blindly.
 `PANIC` (on the FRDM also `HARDFAULT pc=...`) is followed by no `END`: the
-firmware has stopped. Reset the board, send `scn` and `opt` again (the switches
-are back at their defaults) and repeat the block. `hardware/run.sh` prints the
-`PANIC` or `HARDFAULT` line and exits non-zero without waiting for `END`. It
-does the same, with exit code 2, for such a line that comes right after an
-`END`. On the FRDM, `probe-rs` itself halts the chip on a hard fault, so the
-`HARDFAULT` line is not printed there: `run.sh` shows the message and stack
-trace of `probe-rs` instead, also with exit code 2.
+firmware has stopped. `hardware/run.sh` prints the `PANIC` or `HARDFAULT` line
+and exits non-zero without waiting for `END`. It does the same, with exit code
+2, for such a line that comes right after an `END`.
+
+**On the FRDM, do not wait for a `HARDFAULT` line.** `probe-rs` stops the chip
+itself on a hard fault or a core reset. `run.sh` then shows
+`Firmware exited unexpectedly: ...` with a stack trace, or, for a locked up
+core, `Run loop exited due to a locked up core`, and exits 2. This was read from
+the `probe-rs` 0.32.0 source and tried with a fake `probe-rs`, not on a board.
+
+**After a fault, a reset or a restart you did not ask for, start a new log.**
+Keep the old log as a finding, record what was shown, reset the board and
+repeat the whole command block of the board into a new file (the switches are
+back at their defaults). (The restart that each `run.sh` call makes is
+expected.)
+
+**Saved logs.** `hardware/run.sh check` exits 1 on a log with a `PANIC` or
+`HARDFAULT` line or with one of the two `probe-rs` messages, whatever follows.
+`hardware/measure-tables.sh` and the `hardware/kernel-reference` check do not
+recognise the `probe-rs` messages: with all blocks complete, such a log can pass
+both with exit code 0. So run `run.sh check` on every log, and note the exit
+status of the run itself.
 
 **Save a rerun after an error in a separate log** (for example `m5-rerun.log`),
 with the whole block, `scn` and `opt` included. `hardware/kernel-reference`
@@ -538,6 +574,10 @@ logs, so for both boards join each board's logs first, the rerun last:
 The printed tables have a "Spread" column (max minus min) that the tables in
 section 4 do not have. `hardware/measure-tables.sh --help` gives the details.
 
+**It does not compare checksums with the host.** A chart that draws the same
+wrong frame in every run still gets its table row. You still need
+`hardware/run.sh check <board> <log>` (section 3).
+
 **It refuses a block** (the `RUN` lines of one `run <n>`) that has an `ERR`
 line, a panic or a `HARDFAULT` line, no `END n=<n>` or one that does not match
 the number of `RUN` lines, a checksum that changes within it, a damaged `RUN`
@@ -558,7 +598,7 @@ otherwise "Log notes" warns that a chart row may be out of date.
 | Exit code of `measure-tables.sh` | Meaning |
 |---|---|
 | 0 | every table row of the boards in the logs has a valid block, every result is keep or remove, no refused rerun was passed over and nothing else in the next row applies |
-| 1 | a result is not enough data, a table row has no valid block (refused or missing), a later rerun block was refused so that an older valid block is used (until a later valid rerun), a chart run failed without a `RUN` line and no later valid block replaces it, a `PANIC` or `HARDFAULT` line stands outside a block, a `READY` line names a board that has no `RUN` line in the logs, the `READY` lines of one board name different math backends, or a log has no `RUN` line |
+| 1 | a result is not enough data, a table row has no valid block (refused or missing), a later rerun block was refused so that an older valid block is used (until a later valid rerun), a chart run failed without a `RUN` line and no later valid block replaces it, a `PANIC` or `HARDFAULT` line stands outside a block, a `READY` line names a board that has no `RUN scn=` line in the logs, the `READY` lines of one board name different math backends, or a log has no `RUN scn=` line |
 | 2 | wrong usage, a log cannot be read or a log has NUL bytes |
 
 **Read "Log notes" in the output even when the exit code is 0.** It says, for
@@ -624,4 +664,6 @@ per-board lines and for the "Both boards" lines, which repeat the notes:
 - `k_sqrt`, `k_sin`, `k_cos`: whether the results are correct. Their fnv hashes
   result bits, so these are judged on speed only.
 - The 1 px tolerance, wherever a note reports a differing fnv (section 2).
+- The chart checksums against the host (`hardware/run.sh check`), and the
+  `probe-rs` messages that the script does not see (section 3).
 - The "Label read on the panel" column, which the script leaves empty.
