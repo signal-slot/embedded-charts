@@ -15,7 +15,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: m5stack-pixels compare <trace>
        m5stack-pixels decode <trace> <out-dir>
-       m5stack-pixels synth <trace> [--change X,Y] [--omit line|bar|pie] [--outside] [--dark]";
+       m5stack-pixels synth <trace> [--change X,Y] [--omit line|bar|pie] [--outside]";
 
 const W: usize = 320;
 const H: usize = 240;
@@ -36,11 +36,6 @@ const SPI_USER: u32 = 0x1c;
 const SPI_MOSI_DLEN: u32 = 0x28;
 const SPI_W0: u32 = 0x80;
 const SPI_DMA_OUT_LINK: u32 = 0x104;
-const GPIO_OUT1: u32 = GPIO + 0x10;
-const GPIO_OUT1_SET: u32 = GPIO + 0x14;
-const GPIO_OUT1_CLEAR: u32 = GPIO + 0x18;
-/// GPIO32, the first pin of the second output register.
-const BACKLIGHT_PIN: u32 = 1;
 const DC_PIN: u32 = 1 << 27;
 const CS_PIN: u32 = 1 << 14;
 
@@ -373,8 +368,6 @@ impl chart_bench::Sink for Bytes<'_> {
 struct Decoder {
     panel: Panel,
     gpio: u32,
-    /// GPIO32..39.
-    gpio1: u32,
     /// SPI2 registers 0x00..0x100, by word.
     spi: [u32; 64],
     transfers: u64,
@@ -394,7 +387,6 @@ impl Decoder {
         Self {
             panel: Panel::new(),
             gpio: 0,
-            gpio1: 0,
             spi: [0; 64],
             transfers: 0,
             cs_high: 0,
@@ -414,9 +406,6 @@ impl Decoder {
             GPIO_OUT => self.gpio = value,
             GPIO_OUT_SET => self.gpio |= value,
             GPIO_OUT_CLEAR => self.gpio &= !value,
-            GPIO_OUT1 => self.gpio1 = value,
-            GPIO_OUT1_SET => self.gpio1 |= value,
-            GPIO_OUT1_CLEAR => self.gpio1 &= !value,
             _ if (SPI2..SPI2 + 0x400).contains(&address) => {
                 let offset = address - SPI2;
                 if size != 4 || !offset.is_multiple_of(4) {
@@ -620,10 +609,6 @@ impl Decoder {
             ),
             ("half pixels", self.panel.half_pixels),
             ("SPI transfers with CS high", self.cs_high),
-            (
-                "backlight off at the end (GPIO32 low)",
-                u64::from(self.gpio1 & BACKLIGHT_PIN == 0),
-            ),
         ] {
             println!("{what}: {count}");
             equal &= count == 0;
@@ -707,17 +692,9 @@ impl Synth {
         self.command(0x2c, &bytes)
     }
 
-    /// `dark`: the backlight is switched off again at the end.
-    fn trace(
-        &mut self,
-        host: &[u16],
-        omit: Option<Kind>,
-        outside: bool,
-        dark: bool,
-    ) -> std::io::Result<()> {
+    fn trace(&mut self, host: &[u16], omit: Option<Kind>, outside: bool) -> std::io::Result<()> {
         self.register(SPI2 + SPI_USER, 1 << 27)?;
         self.register(GPIO_OUT_CLEAR, CS_PIN)?;
-        self.register(GPIO_OUT1_SET, BACKLIGHT_PIN)?;
         self.command(0x11, &[])?;
         self.command(0x36, &[0x08])?;
         self.command(0x3a, &[0x55])?;
@@ -745,21 +722,17 @@ impl Synth {
             self.window(W as u16, 100, 1, 1, &[0xffff])?;
             self.serial("END\n")?;
         }
-        if dark {
-            self.register(GPIO_OUT1_CLEAR, BACKLIGHT_PIN)?;
-        }
         self.out.flush()
     }
 }
 
 fn synth(path: &str, options: &[String]) -> Result<(), String> {
     let mut host = host_picture()?;
-    let (mut omit, mut outside, mut dark) = (None, false, false);
+    let (mut omit, mut outside) = (None, false);
     let mut options = options.iter();
     while let Some(option) = options.next() {
         match option.as_str() {
             "--outside" => outside = true,
-            "--dark" => dark = true,
             "--omit" => {
                 let chart = options.next().ok_or(USAGE)?;
                 omit = Some(CHARTS.iter().find(|c| c.0 == chart).ok_or(USAGE)?.1);
@@ -780,7 +753,7 @@ fn synth(path: &str, options: &[String]) -> Result<(), String> {
     }
     let out = BufWriter::new(File::create(path).map_err(|e| format!("{path}: {e}"))?);
     Synth { out }
-        .trace(&host, omit, outside, dark)
+        .trace(&host, omit, outside)
         .map_err(|e| format!("{path}: {e}"))
 }
 

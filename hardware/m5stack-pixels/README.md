@@ -15,9 +15,6 @@ the same commit. Nothing is pinned: there are no stored pictures or checksums.
   pixel that was never written counts as different.
 - Pixels written outside the 320x240 panel, pixels beyond the end of an address
   window, half pixels and SPI transfers with CS high. Each of them must be 0.
-- The backlight pin (GPIO32) is high at the end of the trace.
-- Before `std`, the boot script draws the largest line, bar and pie charts, so
-  that `std` shows whether it clears each viewport.
 
 The label strip (rows 0 to 15) is **not** compared: its text holds a time that
 changes from run to run. The label's wording is therefore not checked either.
@@ -32,8 +29,8 @@ panel commands are rejected.
 
 ## What is not compared
 
-Signal timing, the clock rate, the pin routing of SCK and MOSI, the backlight
-itself, the reset pin, the wiring and the real panel. A pass says what an emulated
+Signal timing, the clock rate, the pin routing of SCK and MOSI, the backlight,
+the reset pin, the wiring and the real panel. A pass says what an emulated
 ESP32 sent, not what a board shows. Drawing that a later clear overwrites is
 not looked at.
 
@@ -48,7 +45,7 @@ bash hardware/m5stack-pixels/check.sh <ELF>  # an already built one
 switched on (that script fetches QEMU and describes the other tools and its
 environment variables), which sends `std` and stops, and runs `compare` on the
 trace. It prints the differing pixels of `line`, `bar`, `pie` and `background`
-and the five error counters.
+and the four error counters.
 
 | Exit code | Meaning |
 |-----------|---------|
@@ -95,9 +92,8 @@ eFuse images and the same options) and add:
 Wait for `READY`, then send `std` and wait for `END`. Or send `scn line`,
 `run 1`, `scn bar`, `run 1`, `scn pie`, `run 1`, waiting for the `END` of each.
 After the last `END` wait about 2 s before stopping QEMU, so that the label is
-complete. The trace of such a session is about 75 MB with the three charts.
-`check.sh` does this with `std`, but draws the largest charts first, so its trace
-is about 120 MB. Delete a trace after use.
+complete. A trace is about 20 MB per boot plus the drawing (about 45 MB with
+the three charts); delete it afterwards. `check.sh` does all of this with `std`.
 
 The trace also holds the serial output (writes to the UART0 FIFO), which is how
 it is split per chart: a `RUN scn=line|bar|pie` line, or a `RUN` line of

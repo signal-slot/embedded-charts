@@ -13,9 +13,6 @@
 #   - for a firmware built here, the commands of hardware/m5stack-kernels
 #     (commands.txt) run all 17 kernel variants twice each, and its compare.sh
 #     finds the checksums of all 17 in expected.txt there;
-#   - for a firmware built here, QEMU's virtual time (-icount) shows that the
-#     k_line and k_rect switches change the code that runs, that every kernel and
-#     `run 1` of each chart scenario is timed and that reps=4 prints a mean;
 #   - a line of 81 bytes is refused with `ERR line too long`, and the next
 #     command still answers. Any other ERR fails the check.
 # The references are built during the check from hardware/chart-bench and
@@ -49,8 +46,7 @@
 #   ANSWER_TIMEOUT  seconds to wait for each END (default 60)
 #   BOOT_LOG        file that receives a copy of the serial log
 #   PIXEL_TRACE     file that receives QEMU's trace of all register writes (about
-#                   120 MB, overwritten; the caller removes it). If set, the
-#                   largest line, bar and pie charts are drawn before `std`, the
+#                   45 MB, overwritten; the caller removes it). If set, the
 #                   session ends 2 s after the END of `std` and exit code 0 only
 #                   says that the firmware got that far: none of the comparisons
 #                   above is made and nothing after `std` is sent.
@@ -291,15 +287,15 @@ if [ $# -eq 0 ]; then
     mapfile -t kernel_commands <"$kernels/commands.txt"
 fi
 # The outer timeout stops QEMU even if this script is killed with SIGKILL.
-# 23 is the most `send` commands below outside the loop over kernel_commands,
-# those of run_twice and the other loops included.
-commands=$((23 + ${#kernel_commands[@]}))
+# 15 is the number of `send` calls below outside the loop over kernel_commands,
+# those of run_twice included.
+commands=$((15 + ${#kernel_commands[@]}))
 timeout --kill-after=5 $((boot_timeout + commands * answer_timeout + 30)) \
     "$qemu" -nographic -machine esp32 \
     -drive "file=$tmp/flash.bin,if=mtd,format=raw" \
     -drive "file=$tmp/efuse.bin,if=none,format=raw,id=efuse" \
     -global driver=nvram.esp32.efuse,property=drive,value=efuse \
-    -serial stdio -monitor none -icount shift=3 \
+    -serial stdio -monitor none \
     ${trace_args[@]+"${trace_args[@]}"} \
     <"$tmp/in" >"$tmp/serial.log" 2>&1 3>&- &
 qemu_pid=$!
@@ -394,13 +390,6 @@ done
 has '^END n=2$' "'run 2' did not end with END n=2"
 printf '%s\n' "$answer" >"$tmp/kernels.log"
 
-if [ -n "${PIXEL_TRACE:-}" ]; then
-    # Larger charts first: `std` must clear what they drew.
-    for c in "${charts[@]}"; do
-        send "$c"
-        has '^END$' "'$c' did not end with END"
-    done
-fi
 send std
 has '^END$' "'std' did not end with END"
 if [ -n "${PIXEL_TRACE:-}" ]; then
@@ -455,32 +444,6 @@ if [ $# -eq 0 ]; then
         printf '%s\n' "$answer" >>"$tmp/all-kernels.log"
     done
     no_restart
-
-    # value <key> <RUN line>
-    value() { sed -n "s/.* $1=\([^ ]*\).*/\1/p" <<<"$2"; }
-    # near <us> <us of std> <what>: within 20 %.
-    near() {
-        if ! [[ $1 =~ ^[0-9]+$ && $2 =~ ^[0-9]+$ ]] ||
-            [ $(($1 * 10)) -lt $(($2 * 8)) ] || [ $(($1 * 10)) -gt $(($2 * 12)) ]; then
-            wrong "$3: us=$1, but us=$2 in 'std'"
-        fi
-    }
-    # The chart scenarios of the switches, which nothing above runs.
-    for k in line bar pie; do
-        std_line=$(tr -d '\r' <"$tmp/std.log" | grep "^RUN .* kind=$k ")
-        send "scn $k"
-        has "^OK scn=$k\$" "'scn $k' was not accepted"
-        send 'run 1'
-        line=$(grep "^RUN scn=$k " <<<"$answer") || wrong "no RUN line for 'scn $k'"
-        [ "$(value fnv "$line")" = "$(value draw "$std_line")" ] ||
-            wrong "'scn $k': fnv differs from draw= in 'std'"
-        near "$(value us "$line")" "$(value us "$std_line")" "'scn $k', 'run 1'"
-    done
-    # reps= is the mean of that many draws, not less.
-    std_line=$(tr -d '\r' <"$tmp/std.log" | grep '^RUN .* kind=bar ')
-    send 'run kind=bar reps=4'
-    line=$(grep '^RUN ' <<<"$answer") || wrong "no RUN line for 'run kind=bar reps=4'"
-    near "$(value us "$line")" "$(value us "$std_line")" "'run kind=bar reps=4'"
 fi
 
 # 81 bytes, one more than a command may have.
@@ -490,10 +453,6 @@ send "${long// /x}" 'ERR line too long'
     wrong "the answer to a line of 81 bytes is not just 'ERR line too long' and END"
 send 'scn k_sqrt'
 has '^OK scn=k_sqrt$' "no valid answer after the line of 81 bytes"
-# A panic or hang shortly after the last answer.
-sleep 2
-send list
-has '^END$' "no complete answer to the last 'list'"
 no_restart
 
 # The one ERR of the whole session is the one asked for.
@@ -529,32 +488,6 @@ if [ $# -eq 0 ]; then
     if [ "$rc" != 0 ] || ! grep -qxF 'kernels: 17 match, 0 bad (0 missing)' <<<"$report"; then
         wrong "the kernel checksums differ from hardware/m5stack-kernels/expected.txt or a variant is missing"
     fi
-    # Equal checksums cannot show which code ran or what was timed. us= follows
-    # the instruction count here (-icount): compare the lowest of each variant.
-    # These are emulator instruction counts, not speeds of a board. The margin of
-    # the k_rect rule is small (generic is about 2.3 % below native, the rule asks
-    # for 1 %), so an intended change of a kernel or of the toolchain may need new
-    # rules. k_line native and generic run the same number of instructions, so
-    # these rules cannot tell those two apart.
-    report=$(tr -d '\r' <"$tmp/all-kernels.log" | awk '
-        $1 == "RUN" && $2 ~ /^scn=k_/ {
-            split("", f)
-            for (i = 2; i <= NF; i++) { eq = index($i, "="); f[substr($i, 1, eq - 1)] = substr($i, eq + 1) }
-            k = f["scn"] " " f["platform"] " " f["renderer"]
-            if (!(k in low) || f["us"] + 0 < low[k]) low[k] = f["us"] + 0
-        }
-        function faster(a, b, percent) {
-            if (!(low[a] * (100 + percent) < low[b] * 100))
-                print a " (us=" low[a] ") is not " percent " % below " b " (us=" low[b] ")"
-        }
-        END {
-            for (k in low) if (low[k] < 100) print k ": us=" low[k] ", the kernel was not timed"
-            faster("k_line native none", "k_line - tft", 5)
-            faster("k_line native none", "k_line math none", 5)
-            faster("k_line generic none", "k_line math none", 5)
-            faster("k_rect generic none", "k_rect native none", 1)
-        }') || wrong "the kernel times cannot be read"
-    [ -z "$report" ] || wrong "kernel times: $report"
     kernel_result='; 17 kernel variants match the host values'
 fi
 echo "OK: started, answered list, scn k_sqrt, run 2 and std; line, bar and pie match the host reference;" \

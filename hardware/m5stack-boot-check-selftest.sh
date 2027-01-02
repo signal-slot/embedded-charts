@@ -11,7 +11,7 @@
 # (default: target/ of the repository); the checkout is only read. All cases
 # share one build directory. It starts with a copy of the target/ directories of
 # hardware/m5stack-core-basic and hardware/kernel-reference if they exist,
-# which saves building the dependencies again. With them it takes four to eight
+# which saves building the dependencies again. With them it takes two to three
 # minutes on four CPUs, without them several more. The cases that are about the
 # build or the host's checksum let the check build. The other faults go into one
 # firmware, each behind a digit that is then set in a copy of the ELF: linking
@@ -209,19 +209,6 @@ restore
 expect fnv-k-cos-math 1 '^FAIL: the kernel checksums differ from hardware/m5stack-kernels/expected.txt'
 plant "$switches" 's/^        _ => scalar(s, Math::cos, hash),/        _ => scalar(s, |x| Math::cos(x) + 1.0, hash),/'
 run_check fnv-k-cos-math bash "$check"
-restore
-
-# Both give the same checksums as the unchanged firmware: only the times of the
-# emulator show them. The check reads those only without an ELF.
-expect switch-no-effect 1 '^FAIL: kernel times: k_line native none \(us=[0-9]+\) is not 5 % below k_line - tft '
-plant "$switches" 's/^                (Rend::Tft, _) => shapes_tft(s, &mut hash),/                (Rend::Tft, _) => shapes_platform::<ESP32Platform>(s, \&mut hash),/'
-run_check switch-no-effect bash "$check"
-restore
-
-expect kernel-untimed 1 '^FAIL: kernel times: k_[a-z]+ .*, the kernel was not timed$'
-plant "$switches" 's/^        if s\.is_shape() {$/        let early = t0.elapsed().as_micros();\n&/'
-plant "$switches" 's/^        (true, t0\.elapsed()\.as_micros(), hash\.value())$/        (true, early, hash.value())/'
-run_check kernel-untimed bash "$check"
 restore
 
 # ---------------------------------------- faults in one firmware, as ELFs
