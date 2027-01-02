@@ -44,7 +44,8 @@ and ends with `END` (no `n=`); the Core Basic prints `ERR draw failed i=<k>`,
 goes on with the next run and ends with `END n=<runs printed>`. After a panic
 (a line starting with `PANIC`) or, on the MCXA153, a hard fault
 (`HARDFAULT ...`), no `END` follows and the firmware answers nothing more
-until it is reset.
+until it is reset. Under `probe-rs` the `HARDFAULT` line does not appear: see
+"Running over USB/IP with hardware/run.sh".
 
 | Command | Output |
 |---|---|
@@ -87,13 +88,15 @@ Example session on the Core Basic (serial port, 115200):
 ```text
 READY board=m5stack-core-basic backend=floating-point
 > run kind=bar
-RUN board=m5stack-core-basic name=bar6 kind=bar n=6 radius=0 reps=1 ok=1 cycles=- us=<n> stack=- draw=65148d25 fnv=- lit=-
+RUN board=m5stack-core-basic name=bar6 kind=bar n=6 radius=0 reps=1 ok=1 cycles=- us=<n> stack=- draw=b94cbaa5 fnv=- lit=-
 END
 ```
 
 The `draw=` (and `fnv=`, `lit=`) values above are what the host reference
-printed for the given scenario and backend `floating-point`; cycles, `us` and
-`stack` are left for a person to fill in from a run. The Core Basic shows the
+printed for the given scenario and backend `floating-point` at commit afc33d3a;
+cycles, `us` and `stack` are left for a person to fill in from a run. These
+values change with the drawing code, so compare a board with `run.sh check`
+(below), not with this text. The Core Basic shows the
 top 16 panel rows as `<name> us=<us> draw=<hex>` of the last `RUN` line, and
 after each run of `run <n>` as `<scn> <platform> <renderer> fnv=<hex>`.
 
@@ -169,6 +172,10 @@ firmwares build with `libm-math` and `cordic-math` after editing their
   feature such as `libm-math = ["chart-bench/libm-math"]`, and make it the
   `default` in place of `floating-point`.
 
+Build such an image without `--locked`: the committed `Cargo.lock` of the
+firmware crates does not have the crates of the other backends, so cargo has to
+update it.
+
 Neither firmware compiles with `fixed-point` or `integer-math` (their kernel
 scenarios need `f32` maths); those two work in the host reference only.
 
@@ -202,8 +209,12 @@ session with exit code 2), stop `probe-rs run`
 Progress goes to stderr. A restart of the firmware between or during the
 commands also ends the session with exit code 2. A failed draw or a wrong number
 of runs prints `BAD:` on stderr and gives exit code 1 at the end. On the
-MCXA153, `probe-rs` itself halts the chip on a hard fault or a core reset: the
-script then shows its message and stack trace and exits 2.
+MCXA153, `probe-rs` itself halts the chip on a hard fault or a core reset, so
+no `HARDFAULT` line appears: the script then shows
+`Firmware exited unexpectedly: ...` with a stack trace, or, for a locked up
+core, `Run loop exited due to a locked up core`, and exits 2. Record it and
+start a new log. This was read from the `probe-rs` 0.32.0 source and tried with
+a fake `probe-rs`, not on a board.
 
 - **MCXA153:** `probe-rs run --chip MCXA153 --preverify <elf>` (needs
   probe-rs-tools >= 0.32.0). `--preverify` skips the flash when the image
@@ -244,6 +255,9 @@ hardware/run.sh check frdm-mcxa153 mcxa.log
 hardware/run.sh check m5stack-core-basic core.log
 ```
 
+Run these and the `cargo run --manifest-path hardware/...` commands below in the
+repository root.
+
 `check <board> <log> [<reference-file>]` takes every `RUN board=` line of the log and
 compares it with the host reference line of the same name on `name kind n
 radius ok draw fnv lit`. It prints `MATCH <name>`, `DIFF <name>
@@ -251,8 +265,10 @@ radius ok draw fnv lit`. It prints `MATCH <name>`, `DIFF <name>
 summary, and exits 0 only if all match. It also prints an `ERROR` line and exits
 1 for a failed or cut-off run, a line of another board, an impossible time, or a
 reference that is cut off, holds measured times or has no `RUN` line
-(`hardware/run.sh --help` lists them). `cycles`, `us` and
-`stack` are not compared. The `RUN scn=` lines of the MEASURING.md commands are
+(`hardware/run.sh --help` lists them; the two `probe-rs` messages above are
+among them). A command that the firmware refused before it ran anything and a
+`READY` line with another `backend=` than the reference's only give a `WARN`
+line. `cycles`, `us` and `stack` are not compared. The `RUN scn=` lines of the MEASURING.md commands are
 not compared either; use [kernel-reference](kernel-reference/README.md) for
 them. The reference of `check` is made by
 
@@ -288,13 +304,23 @@ hardware/run.sh check frdm-mcxa153 mcxa.log ref.log
 
 ## Image sizes
 
-Link-time figures from release builds. The rows marked 4cb9c04b were measured at
-that commit on 2027-01-01; the others are older, and those marked ef98978 came
-out the same at 83e524c. They are not on-board measurements, and they move with
-the compiler version and the locked crates: a build of a later commit can differ
-in size. Both firmwares were built; **neither was flashed or run on a board**.
+**For the size of the commit you flash, build it**, from the repository root:
 
-MCXA153 (`cd hardware/frdm-mcxa153 && cargo build --release --locked`,
+```sh
+hardware/frdm-mcxa153/shield-image-check.sh   # MCXA153: read flash= in "IMAGE default"
+(cd hardware/m5stack-core-basic && . ~/export-esp.sh && cargo build --release --locked &&
+    espflash save-image --chip esp32 target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo target/app.bin &&
+    wc -c target/app.bin)                     # Core Basic: the app image
+```
+
+The tables below record link-time figures from release builds. The rows marked
+4cb9c04b were measured at that commit on 2027-01-01; the others are older, and
+those marked ef98978 came out the same at 83e524c. They are not on-board
+measurements, and they move with the compiler version and the locked crates: a
+build of a later commit can differ in size. Both firmwares were built;
+**neither was flashed or run on a board**.
+
+MCXA153 (`cargo build --release --locked` in `hardware/frdm-mcxa153`,
 `thumbv8m.main-none-eabi`, `opt-level = "z"`, LTO; `size` text/data/bss in
 bytes):
 
@@ -308,6 +334,9 @@ bytes):
 | 4cb9c04b, `cargo build --release --locked` | 1.101.0 (4fe83d837 2026-12-22) | 23980 | 0 | 2256 |
 | 4cb9c04b, `cargo +1.88.0 build --release --locked` | 1.88.0 (6b00bc388 2025-06-23) | 45536 | 0 | 2256 |
 
+A 1.88.0 build needs the target for that toolchain first:
+`rustup target add --toolchain 1.88.0 thumbv8m.main-none-eabi`.
+
 At 4cb9c04b with stable Rust the image is 2464 bytes of text larger than the one
 before the command port. Its 23980 bytes of text+data leave 4692 bytes under
 the 28672-byte (28 KiB) budget. `scripts/hardware_check.sh` fails a default
@@ -317,8 +346,9 @@ image over that budget (with rustc 1.100 or newer).
 1.88.0 build links, but at 45536 bytes of text it exceeds the 28 KiB budget.
 Build the firmware to flash with the stable toolchain.
 
-Core Basic (`cd hardware/m5stack-core-basic && cargo +esp build --release
---locked`, `xtensa-esp32-none-elf`, build-std, `opt-level = "s"`, fat LTO). The
+Core Basic (`cargo +esp build --release --locked` in
+`hardware/m5stack-core-basic`, `xtensa-esp32-none-elf`, build-std,
+`opt-level = "s"`, fat LTO). The
 app image is the file written by `espflash save-image --chip esp32 <elf>
 app.bin` (espflash 4.7.0):
 
@@ -360,15 +390,22 @@ backend"), not by a run-time command. The person with the board checks:
 
 1. Install the esp toolchain with espup (`espup install`, channel `esp`, target
    `xtensa-esp32-none-elf`, build-std), then
-   `. ~/export-esp.sh && cd hardware/m5stack-core-basic && cargo build --release`
-   builds it. Flash and monitor it through `hardware/run.sh` with adapter
+   `(. ~/export-esp.sh && cd hardware/m5stack-core-basic && cargo build --release)`
+   builds it. Run this and the commands of the other steps in the repository
+   root; the parentheses keep the shell there. Flash and monitor it through
+   `hardware/run.sh` with adapter
    `m5stack-core-basic-console` (it runs `espflash flash --chip esp32 --port
    <tty> <elf>`), or run `espflash` by hand.
 2. The image size espflash prints (`App/part. size`) against the 128160 bytes
    of the table above (144080 at ef98978, 129152 after the shrink, 137904 before it, about
-   114 KiB before the commands); `espflash save-image --chip esp32
-   target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo img.bin` gives
-   the same number without a board. Report it if it differs.
+   114 KiB before the commands). Without a board, this gives the same number:
+
+   ```sh
+   (cd hardware/m5stack-core-basic &&
+       espflash save-image --chip esp32 target/xtensa-esp32-none-elf/release/m5stack-core-basic-demo target/app.bin)
+   ```
+
+   Report it if it differs.
 3. The boot banner and the `READY board=m5stack-core-basic backend=<backend>`
    line appear on the serial port at 115200.
 4. Run the standard set and compare the `RUN` lines with the host reference
