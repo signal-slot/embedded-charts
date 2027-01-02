@@ -314,6 +314,7 @@ pub struct ChartConfig<C: PixelColor> {
     feature = "bar",
     feature = "pie",
     feature = "scatter",
+    feature = "gauge",
     feature = "stacked-bars",
     feature = "stacked-lines"
 ))]
@@ -329,6 +330,7 @@ pub(crate) fn shortened_title(title: &str) -> heapless::String<64> {
     feature = "bar",
     feature = "pie",
     feature = "scatter",
+    feature = "gauge",
     feature = "stacked-bars",
     feature = "stacked-lines"
 ))]

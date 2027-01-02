@@ -8,7 +8,7 @@
 //! value in each frame (see [`GaugeChart`]).
 
 use super::gauge_spans::{BandCache, RowRects, SpanTarget, BAND_ROWS, MAX_BAND_WIDTH};
-use crate::chart::traits::{Chart, ChartBuilder, ChartConfig};
+use crate::chart::traits::{shortened_title, Chart, ChartBuilder, ChartConfig};
 use crate::data::DataPoint;
 use crate::error::{ChartError, ChartResult};
 #[cfg(not(all(
@@ -1474,19 +1474,6 @@ fn check_value_range(ValueRange { min, max }: ValueRange) -> ChartResult<()> {
         return Err(ChartError::InvalidConfiguration);
     }
     Ok(())
-}
-
-/// The longest prefix of `title` that fits the title buffer and ends at a
-/// character boundary.
-fn shortened_title(title: &str) -> heapless::String<64> {
-    let mut shortened = heapless::String::new();
-    for c in title.chars() {
-        // Fails, leaving the string as it was, when `c` does not fit.
-        if shortened.push(c).is_err() {
-            break;
-        }
-    }
-    shortened
 }
 
 /// Largest radius whose arcs are drawn as line segments (2^14): keeps the
