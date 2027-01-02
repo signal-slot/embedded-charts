@@ -662,7 +662,8 @@ impl LogTickGenerator {
 
     /// Create a logarithmic tick generator with a custom base
     ///
-    /// A base below 2, or NaN, is replaced by 2.
+    /// A base below 2, or NaN, is replaced by 2. With an infinite base the
+    /// only tick is the one at 1.
     pub fn with_base(base: f32) -> Self {
         Self {
             base: base.max(2.0),
@@ -716,7 +717,10 @@ impl TickGenerator<f32> for LogTickGenerator {
             }
         };
 
-        for value in powers.thinned(limit) {
+        // `LogPowers` takes an infinite base for 2^128, so it also gives the
+        // power 2^-128, which is no tick
+        let real = |&value: &f32| value > 0.5 || self.base.is_finite();
+        for value in powers.thinned(limit).filter(real) {
             while let Some(minor) = minors.next_if(|&minor| minor <= value) {
                 if minor < value {
                     push_minor(&mut ticks, minor);
