@@ -28,6 +28,7 @@ use std::sync::Mutex;
 use embedded_charts::{
     animation::{ChartAnimator, EasingFunction, TimeBasedProgress},
     axes::{
+        style::TextAlignment,
         traits::{Axis, AxisValue, TickGenerator},
         AxisOrientation, AxisPosition, AxisScale, AxisScaleType, AxisStyle, CustomAxisBuilder,
         CustomScale, LinearAxis, LinearAxisBuilder, LinearScale, LinearTickGenerator,
@@ -55,6 +56,7 @@ use embedded_charts::{
     },
     error::{ChartError, ChartResult, DataError, LayoutError, RenderError},
     grid::{
+        builder::presets,
         traits::{Grid, TickAlignedGrid},
         GridBuilder, GridSpacing, GridStyle, GridSystem, GridVisibility, TickBasedGrid,
         TickBasedGridBuilder,
@@ -1656,6 +1658,60 @@ fn label_color() {
     assert!(!screen.of(Rgb565::MAGENTA).is_empty());
 }
 
+fn label_alignment() {
+    let places = [
+        (AxisOrientation::Horizontal, AxisPosition::Bottom),
+        (AxisOrientation::Horizontal, AxisPosition::Top),
+        (AxisOrientation::Vertical, AxisPosition::Left),
+        (AxisOrientation::Vertical, AxisPosition::Right),
+    ];
+    for (orientation, position) in places {
+        // First and last column of the labels.
+        let columns = |alignment: Option<TextAlignment>| {
+            let mut style = AxisStyle::new();
+            style.labels.color = Rgb565::MAGENTA;
+            if let Some(alignment) = alignment {
+                style.labels = style.labels.with_alignment(alignment);
+            }
+            let axis = LinearAxis::<f32, Rgb565>::new(0.0, 100.0, orientation, position);
+            let mut screen = Screen::default();
+            let viewport = Rectangle::new(Point::new(100, 100), Size::new(101, 101));
+            axis.with_style(style).draw(viewport, &mut screen).unwrap();
+            let ink = screen.of(Rgb565::MAGENTA);
+            (ink.first().unwrap().0, ink.last().unwrap().0)
+        };
+        let [start, center, end] = [
+            TextAlignment::Start,
+            TextAlignment::Center,
+            TextAlignment::End,
+        ]
+        .map(|alignment| columns(Some(alignment)));
+        assert_eq!(columns(None), center);
+        assert!(start.0 > center.0 && start.1 > center.1, "{position:?}");
+        assert!(end.0 < center.0 && end.1 < center.1, "{position:?}");
+    }
+}
+
+fn inverse_transform() {
+    for orientation in [AxisOrientation::Horizontal, AxisOrientation::Vertical] {
+        let one = Rectangle::new(Point::zero(), Size::new(1, 1));
+        let float = LinearAxis::<f32, Rgb565>::new(100.0, 200.0, orientation, AxisPosition::Bottom);
+        let whole = LinearAxis::<i32, Rgb565>::new(100, 200, orientation, AxisPosition::Bottom);
+        for pixel in [-5, 0, 5] {
+            assert_eq!(float.inverse_transform(pixel, one), 100.0);
+            assert_eq!(whole.inverse_transform(pixel, one), 100);
+        }
+        let (min, max) = (1_700_000_000, 1_700_000_060);
+        let large = LinearAxis::<i32, Rgb565>::new(min, max, orientation, AxisPosition::Bottom);
+        let plot = area(61, 61);
+        let mut read: Vec<i32> = (0..61)
+            .map(|pixel| large.inverse_transform(pixel, plot))
+            .collect();
+        read.sort_unstable();
+        assert_eq!(read, (min..=max).collect::<Vec<_>>());
+    }
+}
+
 fn log_ticks() {
     let ticks = |min, max| {
         let scale = LogarithmicScale::base10(ScaleConfig::new(min, max)).unwrap();
@@ -1679,6 +1735,24 @@ fn log_tick_generator() {
     let all: Vec<f32> = ticks(1.0, 1000.0, 5).iter().map(|t| t.0).collect();
     assert_eq!(all, [1.0, 10.0, 100.0, 1000.0]);
     assert_eq!(ticks(0.001, 1.0, 5)[0], (0.001, "0.001".to_string()));
+}
+
+fn log_minor_ticks() {
+    let minor = |base: f32, max: f32, max_ticks| {
+        let generator = LogTickGenerator::with_base(base).with_minor_ticks();
+        let ticks = generator.generate_ticks(1.0, max, max_ticks);
+        assert!(ticks.iter().all(|t| t.is_major == t.label.is_some()));
+        let minor = ticks.iter().filter(|t| !t.is_major).count();
+        (ticks.len(), minor)
+    };
+    assert_eq!(minor(10.0, 1000.0, 32), (28, 24));
+    assert_eq!(minor(10.0, 1000.0, 6), (6, 2));
+    assert_eq!(minor(10.0, 1e6, 100).0, 32);
+    assert_eq!(minor(2.0, 16.0, 32), (5, 0));
+    assert_eq!(minor(40.0, 1600.0, 32), (3, 0));
+    assert_eq!(minor(10.0, 1e20, 5), (5, 0));
+    let without = LogTickGenerator::new().generate_ticks(1.0, 1000.0, 32);
+    assert_eq!(without.len(), 4);
 }
 
 fn scale_labels() {
@@ -1773,6 +1847,36 @@ fn grid_settings() {
 
     let hidden = TickBasedGridBuilder::<f32, Rgb565>::horizontal().visible(false);
     assert!(!hidden.build().is_visible());
+}
+
+fn one_direction_presets() {
+    let draw = |grid: GridSystem<Rgb565>| {
+        let mut screen = Screen::default();
+        let (x, y) = (x_axis(), y_axis(100.0));
+        grid.draw_with_axes(area(100, 100), Some(&x), Some(&y), &mut screen)
+            .unwrap();
+        screen.ink()
+    };
+    let horizontal = draw(presets::horizontal_only_grid());
+    let vertical = draw(presets::vertical_only_grid());
+    // Every column of the first picture has the same rows, and every row of the
+    // second one the same columns: they are lines of one direction.
+    let lines = |ink: &[(i32, i32)], turn: bool| {
+        let mut lines = BTreeMap::<i32, Vec<i32>>::new();
+        for &(x, y) in ink {
+            let (along, across) = if turn { (y, x) } else { (x, y) };
+            lines.entry(along).or_default().push(across);
+        }
+        let first = lines.values().next().unwrap().clone();
+        assert!(lines.len() >= 100 && first.len() >= 2);
+        assert!(lines.values().all(|line| *line == first));
+    };
+    lines(&horizontal, false);
+    lines(&vertical, true);
+    let mut both = [horizontal, vertical].concat();
+    both.sort_unstable();
+    both.dedup();
+    assert_eq!(both, draw(presets::professional_grid()));
 }
 
 fn bar_entry() -> LegendEntryType<Rgb565> {
@@ -2082,7 +2186,7 @@ fn text_size() {
 
 /// The first cell of each row, in the order of the guide, and its check.
 #[rustfmt::skip]
-const ROWS: [(&str, fn()); 100] = [
+const ROWS: [(&str, fn()); 104] = [
     ("Ask `SimpleDashboard::get_all_viewports` or `DashboardLayout::calculate_viewports` for more panels than the grid has cells", too_many_panels),
     ("Call `calculate_bounds`, or `bounds()` on a series, when every point has a NaN coordinate", nan_bounds),
     ("Draw a `LineChart` or `CurveChart` with data in which no point is finite", no_finite_point),
@@ -2157,13 +2261,17 @@ const ROWS: [(&str, fn()); 100] = [
     ("Call `AxisValue::format` on an `f32`", format_value),
     ("Call `f32::nice_step` of `AxisValue` with a value below 1 or above 1e10", nice_step),
     ("Set a label colour in `AxisStyle`", label_color),
+    ("Set the label `alignment` of an axis style to `TextAlignment::Start` or `End`", label_alignment),
+    ("Call `LinearAxis::inverse_transform` on a plot one pixel wide or high, or on an `i32` axis with values above 2^24", inverse_transform),
     ("Call `get_ticks` of a logarithmic scale", log_ticks),
     ("Call `LogTickGenerator::generate_ticks` with more powers in the range than `max_ticks`", log_tick_generator),
+    ("Call `LogTickGenerator::generate_ticks` after `with_minor_ticks`", log_minor_ticks),
     ("Call `format_value` of a `LinearScale`, or of a base-10 `LogarithmicScale` just below 1", scale_labels),
     ("Set `ScaleConfig::include_zero` for a `LinearScale`", include_zero),
     ("Draw a grid along the ticks of an axis, with `GridSystem::draw_with_axes` or a `TickBasedGrid`", grid_at_ticks),
     ("Set a style or the visibility of a grid with `GridBuilder::style`, `minimal`, `major_grid` or `visibility`, or with `TickBasedGridBuilder::visible(false)`", grid_settings),
     ("Draw a grid made with `GridBuilder::dashed()`", dashed_grid),
+    ("Draw `grid::builder::presets::horizontal_only_grid()` or `vertical_only_grid()` with `GridSystem::draw_with_axes` and both axes", one_direction_presets),
     ("Draw a legend with `professional_style()`, or with a text colour or background border of your own", legend_style),
     ("Draw a legend with `professional_style()`, `compact_style()`, `minimal_style()` or spacing of your own", legend_spacing),
     ("Draw a legend into a viewport smaller than `calculate_size`", legend_overflow),
