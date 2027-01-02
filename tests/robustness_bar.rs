@@ -316,13 +316,6 @@ fn clipping_target_bar() {
     }
 }
 
-/// Ordinary-sized viewports that reach past `i32::MAX`.
-const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
-    (i32::MAX - 239, 0, 240, 240),
-    (0, i32::MAX - 239, 240, 240),
-    (i32::MAX - 100, i32::MAX - 100, 240, 240),
-];
-
 /// Bars in viewports reaching past `i32::MAX`, with and without background and
 /// border, on a display that computes the corner of every fill in `i32`.
 /// `BarChart` draws no axes and no title.

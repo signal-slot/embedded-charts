@@ -587,13 +587,6 @@ proptest! {
     }
 }
 
-/// Ordinary-sized viewports that reach past `i32::MAX`.
-const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
-    (i32::MAX - 239, 0, 240, 240),
-    (0, i32::MAX - 239, 240, 240),
-    (i32::MAX - 100, i32::MAX - 100, 240, 240),
-];
-
 /// Stacked bars in viewports reaching past `i32::MAX`, with and without a
 /// background. The stacked charts draw no axes, borders or title.
 #[test]

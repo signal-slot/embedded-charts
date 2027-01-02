@@ -298,13 +298,6 @@ fn clipping_target_heatmap() {
     }
 }
 
-/// Viewports of an ordinary size that reach past `i32::MAX`.
-const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
-    (i32::MAX - 239, 0, 240, 240),
-    (0, i32::MAX - 239, 240, 240),
-    (i32::MAX - 100, i32::MAX - 100, 240, 240),
-];
-
 #[test]
 fn past_limit_heatmap() {
     let full = grid::<7, 5>(&[1.0, 2.0, 3.0, 4.0]);

@@ -303,13 +303,6 @@ fn clipping_target_error_bars() {
     });
 }
 
-/// Viewports of an ordinary size that reach past `i32::MAX`.
-const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
-    (i32::MAX - 239, 0, 240, 240),
-    (0, i32::MAX - 239, 240, 240),
-    (i32::MAX - 100, i32::MAX - 100, 240, 240),
-];
-
 // The renderer has neither a background colour nor a border.
 #[test]
 fn past_limit_error_bars() {

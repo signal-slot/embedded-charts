@@ -439,13 +439,6 @@ fn clipping_target_gauge() {
     });
 }
 
-/// Viewports of ordinary size that reach past `i32::MAX`.
-const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
-    (i32::MAX - 239, 0, 240, 240),
-    (0, i32::MAX - 239, 240, 240),
-    (i32::MAX - 100, i32::MAX - 100, 240, 240),
-];
-
 /// Every gauge type and needle shape, with threshold zones, hub and title,
 /// with and without a background colour, in [`PAST_LIMIT_VIEWPORTS`]. The
 /// gauge draws no ticks or value text. The last custom sweep is above 1800

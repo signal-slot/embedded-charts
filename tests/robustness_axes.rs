@@ -1336,7 +1336,7 @@ proptest! {
 
 /// 240 x 240 viewports whose far edge lies past `i32::MAX`, and one at
 /// `i32::MIN`.
-const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+const AXES_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
     (i32::MAX - 239, 0, 240, 240),
     (0, i32::MAX - 239, 240, 240),
     (i32::MAX - 100, i32::MAX - 100, 240, 240),
@@ -1347,10 +1347,10 @@ const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
 /// their own area and into one that does not.
 macro_rules! draw_past_limit {
     (|$vp:ident, $target:ident| $draw:expr) => {{
-        assert_draws_clipped::<Rgb565>(PAST_LIMIT_VIEWPORTS, |$vp, $target| {
+        assert_draws_clipped::<Rgb565>(AXES_LIMIT_VIEWPORTS, |$vp, $target| {
             $draw.unwrap();
         });
-        for &(x, y, w, h) in PAST_LIMIT_VIEWPORTS {
+        for &(x, y, w, h) in AXES_LIMIT_VIEWPORTS {
             let $vp = Rectangle::new(Point::new(x, y), Size::new(w, h));
             let $target = &mut RecordingTarget::<Rgb565>::new();
             $draw.unwrap();
