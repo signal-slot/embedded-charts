@@ -66,7 +66,9 @@ the examples, the math backends on no-std
 targets and on the host, the tests on beta, the documentation, the tests on
 i686, the no-allocator guard scripts and extra targets, the `tests/no-std-run`
 scenarios on QEMU mps2-an385 compared with the host (all five math backends),
-the camera tool crates, the security audit, cargo deny, the supply chain and licence reports, and
+the camera tool crates, the self-test of the M5Stack boot check
+(`hardware/m5stack-boot-check-selftest.sh`: the check must fail on faults planted
+in the firmware, booted in QEMU), the security audit, cargo deny, the supply chain and licence reports, and
 coverage (`lcov.info`, no upload).
 
 Weekly: the backend combinations, the no-std QEMU checks, the minimal and newest

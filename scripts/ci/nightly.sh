@@ -102,6 +102,19 @@ coverage() {
     cargo llvm-cov --all-features --workspace --lcov --output-path "$CI_REPORTS/lcov.info"
 }
 
+# hardware/m5stack-boot-check-selftest.sh: the M5Stack boot check fails on faults
+# planted in the firmware. Same tools as m5stack_boot in gate.sh. Not in the
+# gate: it boots many firmware variants. It removes its scratch copy and build
+# itself.
+m5stack_boot_selftest() {
+    need_esp
+    need_pkgs libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0 shellcheck
+    shellcheck hardware/m5stack-boot-check-selftest.sh
+    export CARGO_INCREMENTAL=0
+    export QEMU_CACHE_DIR="$CI_ROOT/.cache/esp-qemu"
+    bash hardware/m5stack-boot-check-selftest.sh
+}
+
 # tests-32bit.yml
 tests_32bit() {
     need_targets stable i686-unknown-linux-musl
@@ -400,6 +413,7 @@ for d in hardware/camera-check/compare hardware/camera-check/calibrate hardware/
     check "$d (camera-tools.yml)" camera_crate "$d"
     rm -rf "$d/target"
 done
+check "M5Stack boot check self-test (QEMU)" m5stack_boot_selftest
 check "security audit (security.yml)" security_audit
 check "cargo deny (security.yml)" cargo_deny
 check "supply chain report (security.yml)" supply_chain
