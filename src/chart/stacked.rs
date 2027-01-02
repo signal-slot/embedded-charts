@@ -37,8 +37,11 @@ fn draw_area_of(margins: Margins, viewport: Rectangle) -> Rectangle {
         .min((i32::MAX as i64 - y as i64) as u32);
     // Beyond this bound embedded-graphics' own thick-line geometry overflows
     // `i32`; no display is that large, so such an area is treated as empty.
+    // A length of 2^31 fits between -LIMIT and LIMIT but not into the `i32`
+    // that the draw paths convert it to.
     const LIMIT: i64 = 1 << 30;
-    if (x as i64).abs() > LIMIT
+    if width.max(height) > i32::MAX as u32
+        || (x as i64).abs() > LIMIT
         || (y as i64).abs() > LIMIT
         || x as i64 + width as i64 > LIMIT
         || y as i64 + height as i64 > LIMIT
