@@ -473,6 +473,59 @@ fn stroke_width_for(a: Point, b: Point, width: u32) -> Option<u32> {
     Some(w as u32)
 }
 
+/// Draw the segment `line`, `width` pixels wide, as embedded-graphics does.
+///
+/// The target gets the pixels by reference: a clipped one wraps them in a
+/// filter, and would otherwise copy the iterator, about 130 bytes, once more.
+#[inline(never)]
+fn draw_wide_segment<D: DrawTarget>(
+    line: Line,
+    color: D::Color,
+    width: u32,
+    target: &mut D,
+) -> Result<(), D::Error> {
+    let style = PrimitiveStyle::with_stroke(color, width);
+    target.draw_iter(line.into_styled(style).pixels().by_ref())
+}
+
+/// Draw the segment `line` one pixel wide: the pixels of the styled [`Line`],
+/// in the same order and also in one call.
+///
+/// The styled line keeps the state for a stroke of any width on the stack,
+/// several hundred bytes at the deepest point of a chart.
+///
+/// Only for segments that [`stroke_width_for`] accepts, which have at most 2^13
+/// steps, in a viewport that [`LineView::draw`] accepts, which keeps their ends
+/// within 2^21 of the origin. So nothing here comes near the limits of
+/// `i32`, not even the step past the last pixel.
+#[inline(never)]
+fn draw_thin_segment<D: DrawTarget>(
+    line: Line,
+    color: D::Color,
+    target: &mut D,
+) -> Result<(), D::Error> {
+    let delta = line.end - line.start;
+    let (dx, dy) = (delta.x.abs(), delta.y.abs());
+    let step_x = Point::new(delta.x.signum(), 0);
+    let step_y = Point::new(0, delta.y.signum());
+    let (long, short, along, across) = if dx > dy {
+        (dx, dy, step_x, step_y)
+    } else {
+        (dy, dx, step_y, step_x)
+    };
+    let (mut at, mut error) = (line.start, 0);
+    target.draw_iter((0..=long).map(|_| {
+        if error > long {
+            at += across;
+            error -= 2 * long;
+        }
+        let pixel = Pixel(at, color);
+        at += along;
+        error += 2 * short;
+        pixel
+    }))
+}
+
 /// Whether both coordinates are finite; a point where one is not is a gap.
 fn is_finite(point: &crate::data::point::Point2D) -> bool {
     point.x.is_finite() && point.y.is_finite()
@@ -1226,11 +1279,13 @@ where
                 if let Some([a, b]) = ends {
                     let (p1, p2) = (mapping.place(a), mapping.place(b));
                     if let Some(w) = stroke_width_for(p1, p2, style.line_width) {
-                        let line_style = PrimitiveStyle::with_stroke(style.line_color, w);
-                        Line::new(p1, p2)
-                            .into_styled(line_style)
-                            .draw(target)
-                            .map_err(|_| ChartError::RenderingError)?;
+                        let line = Line::new(p1, p2);
+                        if w == 1 {
+                            draw_thin_segment(line, style.line_color, target)
+                        } else {
+                            draw_wide_segment(line, style.line_color, w, target)
+                        }
+                        .map_err(|_| ChartError::RenderingError)?;
                     }
                 }
             }
@@ -1591,15 +1646,13 @@ where
         let Some(area) = FillArea::new(mapping.plot) else {
             return Ok(());
         };
-        let line_style = PrimitiveStyle::with_stroke(fill_color, 1);
 
         // Fill column `x` from the curve, as found on segment `p1`-`p2`
         // (or the baseline when no segment spans it), to the baseline.
         let mut fill_column = |x: i32, segment: Option<(Point, Point)>| -> ChartResult<()> {
             if let Some(top) = area.column_top(x, segment) {
-                Line::new(Point::new(x, top), Point::new(x, area.baseline))
-                    .into_styled(line_style)
-                    .draw(target)
+                let column = Line::new(Point::new(x, top), Point::new(x, area.baseline));
+                draw_thin_segment(column, fill_color, target)
                     .map_err(|_| ChartError::RenderingError)?;
             }
             Ok(())
