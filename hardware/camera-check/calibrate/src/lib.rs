@@ -563,14 +563,46 @@ pub fn correlation_warning(end: f64) -> Option<String> {
 /// picture. It judges `c` as [`corners_line`] prints it, rounded to 0.1 px,
 /// because that is what `camera-compare` is given.
 pub fn outside_warning(c: &[Pt; 4], width: usize, height: usize) -> Option<String> {
-    let line = corners_line(c);
-    let printed = parse_corners(line.strip_prefix("corners = [")?.strip_suffix(']')?).ok()?;
-    let refused = homography::check_corners(&printed, width, height).err()?;
+    let refused = refusal(c, width, height)?;
     Some(format!(
         "camera-compare will refuse these corners: {refused}; the whole \
          screen must be inside the picture, so move the camera or the board \
          and take the still again"
     ))
+}
+
+/// Why `camera-compare` would refuse `c` as [`corners_line`] prints it.
+fn refusal(c: &[Pt; 4], width: usize, height: usize) -> Option<String> {
+    let line = corners_line(c);
+    let printed = parse_corners(line.strip_prefix("corners = [")?.strip_suffix(']')?).ok()?;
+    homography::check_corners(&printed, width, height).err()
+}
+
+/// [`outside_warning`] for the `refined` corners, which also says if
+/// `camera-compare` would refuse the `boot` corners: a person may be told to
+/// take those instead. It is one warning, also when both are refused.
+fn boot_outside_warning(
+    boot: &[Pt; 4],
+    refined: &[Pt; 4],
+    width: usize,
+    height: usize,
+) -> Option<String> {
+    let last = outside_warning(refined, width, height);
+    let Some(refused) = refusal(boot, width, height) else {
+        return last;
+    };
+    Some(match last {
+        Some(w) => format!(
+            "{w}; the boot corners (the `boot corners=` line) are refused \
+             too: {refused}"
+        ),
+        None => format!(
+            "camera-compare will refuse the boot corners (the `boot \
+             corners=` line): {refused}; do not use them, and if the screen \
+             reaches past the edge of the picture, move the camera or the \
+             board and take the still again"
+        ),
+    })
 }
 
 fn warn(warning: Option<String>) {
@@ -653,7 +685,12 @@ pub fn run(args: &Args) -> Result<(), String> {
         }
     }
     warn(correlation_warning(r.end));
-    warn(outside_warning(&r.corners, capture.width, capture.height));
+    let (w, h) = (capture.width, capture.height);
+    warn(if args.boot_pattern {
+        boot_outside_warning(&start, &r.corners, w, h)
+    } else {
+        outside_warning(&r.corners, w, h)
+    });
     if let Some(p) = &args.save_warped {
         homography::warp(&capture, &r.corners, target.width, target.height)
             .ok_or("refined corners are degenerate")?
