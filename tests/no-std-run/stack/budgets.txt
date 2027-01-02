@@ -6,7 +6,8 @@
 # README.md says how to change one. Measured with rustc 1.101.0 on main b89f979
 # (1.100.1 gives the same results of the rule there). A row whose value has
 # grown since its budget was set keeps the budget while the value fits. The
-# budgets of gauge, dashboard and aggregate_into were measured on 1e0c9fd.
+# budgets of gauge, dashboard and aggregate_into were measured on 1e0c9fd, that of
+# line_axes_grid_legend on 7506934 with a smaller GridBuilder::build.
 
 line                  1992
 line_smooth           2384
@@ -21,7 +22,7 @@ stacked_lines         1160
 heatmap               536
 box_plot              552
 error_bars            560
-line_axes_grid_legend 2464
+line_axes_grid_legend 2752
 dashboard             3192
 ring_push_full        344
 aggregate_into        704

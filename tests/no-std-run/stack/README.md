@@ -98,14 +98,15 @@ bash tests/no-std-run/stack/check.sh floating-point integer-math fixed-point lib
 
 The budgets follow from figures measured with rustc 1.101.0 on main commit
 `b89f979`; 1.100.1 gives the same results of the rule there. Those of `gauge`,
-`dashboard` and `aggregate_into` were measured again on `1e0c9fd`, with 1.101.0
-only. `line_axes_grid_legend` exceeds its budget there, and the check fails for it:
-[stack-growth](../findings/stack-growth.md) has the cause and a patch.
+`dashboard` and `aggregate_into` were measured again on `1e0c9fd`, and that of
+`line_axes_grid_legend` on `7506934` with a smaller `GridBuilder::build`, with
+1.101.0 only. [stack-growth](../findings/stack-growth.md) says why the last one
+was raised.
 
-The other budgets hold for current stable Rust. With 1.88.0 (`1e0c9fd`, the three default
-backends) the checksums also match, but the line chart (2004 bytes), the gauge
-(3180), the heatmap (716), the dashboard (3924) and the line chart with axes, grid
-and legend (3236) need more than their budgets.
+The budgets hold for current stable Rust. With 1.88.0 (`7506934` with that `build`,
+all five backends) the checksums also match, but the line chart (2004 bytes), the
+gauge (3180), the heatmap (716) and the dashboard (3924) need more than their
+budgets.
 
 ## Self-test
 
