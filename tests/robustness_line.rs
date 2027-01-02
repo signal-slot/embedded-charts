@@ -15,13 +15,6 @@ use embedded_charts::{
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 use robustness_support::*;
 
-/// Viewports of ordinary size that reach past `i32::MAX`.
-const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
-    (i32::MAX - 239, 0, 240, 240),
-    (0, i32::MAX - 239, 240, 240),
-    (i32::MAX - 100, i32::MAX - 100, 240, 240),
-];
-
 fn draw_default(pts: &[Point2D], viewport: Rectangle) {
     let mut data = StaticDataSeries::<Point2D, 256>::new();
     for p in pts {

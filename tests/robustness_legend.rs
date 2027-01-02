@@ -536,13 +536,6 @@ fn regression_legend_layout_and_size_overflow() {
     }
 }
 
-/// Areas of ordinary size that reach past `i32::MAX`.
-const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
-    (i32::MAX - 239, 0, 240, 240),
-    (0, i32::MAX - 239, 240, 240),
-    (i32::MAX - 100, i32::MAX - 100, 240, 240),
-];
-
 /// One entry type of every symbol kind: each line pattern, each marker shape
 /// (filled and hollow), bar and pie with and without a border, and each custom
 /// symbol shape.

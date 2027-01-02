@@ -417,7 +417,16 @@ pub fn assert_draws_clipped<C: PixelColor>(
     assert!(failed.is_empty(), "panicked for viewports {failed:?}");
 }
 
-/// Viewports at the limits of the coordinates, and an ordinary one.
+/// Viewports of an ordinary size that reach past `i32::MAX`. They are part of
+/// [`CLIPPING_VIEWPORTS`] too.
+pub const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
+];
+
+/// Viewports at the limits of the coordinates and past them, and an ordinary
+/// one.
 pub const CLIPPING_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
     (0, 0, 240, 240),
     (i32::MIN, i32::MIN, 40, 40),
@@ -427,6 +436,9 @@ pub const CLIPPING_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
     (i32::MIN, 0, u32::MAX, 40),
     (0, i32::MIN, 40, u32::MAX),
     (0, 0, u32::MAX, u32::MAX),
+    (i32::MAX - 239, 0, 240, 240),
+    (0, i32::MAX - 239, 240, 240),
+    (i32::MAX - 100, i32::MAX - 100, 240, 240),
 ];
 
 /// Three points, or as many as the series holds.

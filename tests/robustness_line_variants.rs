@@ -9,12 +9,6 @@ mod robustness_support;
 
 /// Viewports of ordinary size that reach past `i32::MAX`.
 #[cfg(any(feature = "animations", feature = "anti-aliasing"))]
-const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
-    (i32::MAX - 239, 0, 240, 240),
-    (0, i32::MAX - 239, 240, 240),
-    (i32::MAX - 100, i32::MAX - 100, 240, 240),
-];
-
 #[cfg(any(feature = "animations", feature = "anti-aliasing"))]
 mod common {
     use embedded_charts::data::{point::Point2D, series::StaticDataSeries};
@@ -282,13 +276,10 @@ mod animated {
                 for animated in [None, Some(clipping_series())] {
                     c.set_animated_data(animated);
                     let data = clipping_series();
-                    assert_draws_clipped::<Rgb565>(
-                        super::PAST_LIMIT_VIEWPORTS,
-                        |viewport, target| {
-                            let _ = c.draw(&data, c.config(), viewport, target);
-                            let _ = c.draw_animated(&data, c.config(), viewport, target, 50);
-                        },
-                    );
+                    assert_draws_clipped::<Rgb565>(PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                        let _ = c.draw(&data, c.config(), viewport, target);
+                        let _ = c.draw_animated(&data, c.config(), viewport, target, 50);
+                    });
                 }
             }
         }
@@ -567,7 +558,7 @@ mod anti_aliased {
                         .vertical_linear(GridSpacing::Pixels(20));
                     c.set_grid(Some(grid.build()));
                 }
-                assert_draws_clipped::<Rgb565>(super::PAST_LIMIT_VIEWPORTS, |viewport, target| {
+                assert_draws_clipped::<Rgb565>(PAST_LIMIT_VIEWPORTS, |viewport, target| {
                     let _ = c.draw(&clipping_series(), c.config(), viewport, target);
                 });
             }

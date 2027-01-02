@@ -345,13 +345,6 @@ fn clipping_target_dashboard_line_and_bar() {
     });
 }
 
-/// Areas of ordinary size that reach past `i32::MAX`.
-const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
-    (i32::MAX - 239, 0, 240, 240),
-    (0, i32::MAX - 239, 240, 240),
-    (i32::MAX - 100, i32::MAX - 100, 240, 240),
-];
-
 /// A legend with a background and a border.
 fn boxed_legend() -> embedded_charts::legend::StandardLegend<embedded_graphics::pixelcolor::Rgb565>
 {

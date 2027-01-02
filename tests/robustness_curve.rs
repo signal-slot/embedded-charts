@@ -21,13 +21,6 @@ use embedded_graphics::{pixelcolor::Rgb565, prelude::*, primitives::Rectangle};
 use proptest::prelude::*;
 use robustness_support::*;
 
-/// Viewports of ordinary size that reach past `i32::MAX`.
-const PAST_LIMIT_VIEWPORTS: &[(i32, i32, u32, u32)] = &[
-    (i32::MAX - 239, 0, 240, 240),
-    (0, i32::MAX - 239, 240, 240),
-    (i32::MAX - 100, i32::MAX - 100, 240, 240),
-];
-
 /// Series used by the draw properties. Under the integer, fixed-point and CORDIC
 /// backends the line chart's transform (`src/chart/line.rs`) does
 /// its range arithmetic in the backend number type and overflows for huge
