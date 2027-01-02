@@ -460,6 +460,44 @@ fn draw_solid_straight_line<D: DrawTarget>(
     }
 }
 
+/// Draw a solid line with an end far from the origin, or outside of `i32`: the
+/// pixels of the same line at the origin, moved.
+///
+/// embedded-graphics steps past the ends of a line in `i32`, which overflows
+/// next to the limits. Pixels outside of `i32`, and the last column and row, are
+/// left out, as in [`visible_part`].
+///
+/// Not inlined, so that other lines do not pay for its stack frame.
+#[inline(never)]
+fn draw_far_line<C, D>(
+    start: (i64, i64),
+    end: (i64, i64),
+    style: &LineStyle<C>,
+    target: &mut D,
+) -> RenderResult<()>
+where
+    C: PixelColor,
+    D: DrawTarget<Color = C>,
+{
+    let moved = |from: i64, by: i32| {
+        i32::try_from(from + i64::from(by))
+            .ok()
+            .filter(|v| *v < i32::MAX)
+    };
+    let end = Point::new((end.0 - start.0) as i32, (end.1 - start.1) as i32);
+    target
+        .draw_iter(
+            Line::new(Point::zero(), end)
+                .into_styled(PrimitiveStyle::with_stroke(style.color, style.width))
+                .pixels()
+                .filter_map(|Pixel(point, color)| {
+                    let (x, y) = (moved(start.0, point.x)?, moved(start.1, point.y)?);
+                    Some(Pixel(Point::new(x, y), color))
+                }),
+        )
+        .map_err(|_| RenderError::DrawingFailed)
+}
+
 /// Draw a line of `width > 0` whose pattern is already `phase` pixels along at
 /// `start`.
 ///
@@ -694,14 +732,17 @@ impl Window {
     }
 
     /// The part of `bounds` with `i32` coordinates, empty if there is none
+    ///
+    /// Without the last `i32` column and row, as in [`visible_part`].
     fn of(bounds: Rectangle) -> Self {
         let left = i64::from(bounds.top_left.x);
         let top = i64::from(bounds.top_left.y);
+        let last = i64::from(i32::MAX) - 1;
         Self {
             left,
             top,
-            right: (left + i64::from(bounds.size.width) - 1).min(i64::from(i32::MAX)),
-            bottom: (top + i64::from(bounds.size.height) - 1).min(i64::from(i32::MAX)),
+            right: (left + i64::from(bounds.size.width) - 1).min(last),
+            bottom: (top + i64::from(bounds.size.height) - 1).min(last),
         }
     }
 
@@ -719,12 +760,9 @@ impl Window {
 
     /// The part of the pixels from (`left`, `top`) to (`right`, `bottom`) inside
     /// the window, which must be one of [`of`](Self::of).
-    ///
-    /// Without the last `i32` column and row, as in [`visible_part`].
     fn area(&self, [left, top, right, bottom]: [i64; 4]) -> Option<Rectangle> {
-        let last = i64::from(i32::MAX) - 1;
-        let (left, right) = (left.max(self.left), right.min(self.right).min(last));
-        let (top, bottom) = (top.max(self.top), bottom.min(self.bottom).min(last));
+        let (left, right) = (left.max(self.left), right.min(self.right));
+        let (top, bottom) = (top.max(self.top), bottom.min(self.bottom));
         (left <= right && top <= bottom).then(|| {
             Rectangle::new(
                 Point::new(left as i32, top as i32),
@@ -1587,7 +1625,8 @@ impl PrimitiveRenderer {
     /// pixels than the target's area, or than 4096) is cut to the target first,
     /// which can move its pixels by one. A gradient or pattern on a triangle that
     /// is wider or higher than 2^20 pixels draws nothing and returns
-    /// [`RenderError::DrawingFailed`].
+    /// [`RenderError::DrawingFailed`]. Of a triangle next to the `i32` limits the
+    /// last `i32` column and row are not drawn.
     // Inlined so that a caller with a solid fill drops the gradient code; otherwise
     // the style stays in the caller's stack frame.
     #[inline(always)]
@@ -1652,8 +1691,9 @@ impl PrimitiveRenderer {
         D: DrawTarget<Color = C>,
     {
         let bounds = target.bounding_box();
+        let wide = |p: Point| (i64::from(p.x), i64::from(p.y));
         if major_length(start, end) <= line_limit(bounds) {
-            return ChartRenderer::draw_line(start, end, style, target);
+            return Self::draw_outline_part(wide(start), wide(end), style, target);
         }
         // Keep what a wide line has beside the target.
         let margin = style.width.min(1 << 16) + 1;
@@ -1668,8 +1708,28 @@ impl PrimitiveRenderer {
             ),
         );
         match ClippingRenderer::clip_line(start, end, around) {
-            Some((start, end)) => ChartRenderer::draw_line(start, end, style, target),
+            Some((start, end)) => Self::draw_outline_part(wide(start), wide(end), style, target),
             None => Ok(()),
+        }
+    }
+
+    /// Draw a solid line that is not much longer than the target, at any position
+    fn draw_outline_part<C, D>(
+        start: (i64, i64),
+        end: (i64, i64),
+        style: &LineStyle<C>,
+        target: &mut D,
+    ) -> RenderResult<()>
+    where
+        C: PixelColor,
+        D: DrawTarget<Color = C>,
+    {
+        let near = |(x, y): (i64, i64)| x.abs() <= SAFE_COORD && y.abs() <= SAFE_COORD;
+        if near(start) && near(end) {
+            let point = |(x, y): (i64, i64)| Point::new(x as i32, y as i32);
+            ChartRenderer::draw_line(point(start), point(end), style, target)
+        } else {
+            draw_far_line(start, end, style, target)
         }
     }
 
@@ -1802,8 +1862,9 @@ impl PrimitiveRenderer {
                 let center = Point::new(top.x, right.y);
                 Self::draw_diamond_edges(center, half, &line_style, target)?;
             } else {
+                let wide = |p: Point| (i64::from(p.x), i64::from(p.y));
                 for (start, end) in [(top, right), (right, bottom), (bottom, left), (left, top)] {
-                    ChartRenderer::draw_line(start, end, &line_style, target)?;
+                    Self::draw_outline_part(wide(start), wide(end), &line_style, target)?;
                 }
             }
         }
@@ -1942,7 +2003,8 @@ impl PrimitiveRenderer {
     /// target only the part on the target is filled and outlined. A gradient or
     /// pattern on a diamond with a size above 2^20, or with a corner outside of
     /// the `i32` range, draws nothing and returns
-    /// [`RenderError::DrawingFailed`].
+    /// [`RenderError::DrawingFailed`]. Of a diamond next to the `i32` limits the
+    /// last `i32` column and row are not drawn.
     // Inlined for the same reason as `draw_triangle`.
     #[inline(always)]
     pub fn draw_diamond<C, D>(
@@ -2047,10 +2109,10 @@ impl PrimitiveRenderer {
         // Keep what a wide line has beside the target.
         let margin = i64::from(style.width.min(1 << 16)) + 1;
         let mut window = Window::of(target.bounding_box());
-        window.left = (window.left - margin).max(i32::MIN.into());
-        window.top = (window.top - margin).max(i32::MIN.into());
-        window.right = (window.right + margin).min(i32::MAX.into());
-        window.bottom = (window.bottom + margin).min(i32::MAX.into());
+        window.left -= margin;
+        window.top -= margin;
+        window.right += margin;
+        window.bottom += margin;
 
         // First corner and direction of each edge, clockwise from the top
         for (x, y, dx, dy) in [
@@ -2072,8 +2134,8 @@ impl PrimitiveRenderer {
             let first = first_x.max(first_y).max(0);
             let last = last_x.min(last_y).min(half);
             if first <= last {
-                let at = |n: i64| Point::new((x + dx * n) as i32, (y + dy * n) as i32);
-                ChartRenderer::draw_line(at(first), at(last), style, target)?;
+                let at = |n: i64| (x + dx * n, y + dy * n);
+                Self::draw_outline_part(at(first), at(last), style, target)?;
             }
         }
         Ok(())
