@@ -279,3 +279,210 @@ fn limits_that_are_equal_in_f32_keep_the_middle_and_one_tick() {
         assert_eq!(ticks(value, value, 5).len(), 1, "{value}");
     }
 }
+
+/// Values outside the limits keep their side and their distance.
+#[test]
+fn integers_outside_the_limits_are_placed_outside() {
+    let viewport = Rectangle::new(Point::new(200, 200), Size::new(101, 101));
+    let x =
+        LinearAxis::<i32, Rgb565>::new(0, 100, AxisOrientation::Horizontal, AxisPosition::Bottom);
+    let y = LinearAxis::<i32, Rgb565>::new(0, 100, AxisOrientation::Vertical, AxisPosition::Left);
+    for value in [-150, -10, -1, 101, 130] {
+        assert_eq!(x.transform_value(value, viewport), 200 + value);
+        assert_eq!(y.transform_value(value, viewport), 300 - value);
+    }
+}
+
+/// The label of an integer tick is its value, also where the number of the
+/// tick is too large for `f32`.
+#[test]
+fn labels_of_integers_a_few_steps_apart_are_exact() {
+    for (min, max) in [
+        (i32::MAX - 7, i32::MAX),
+        (i32::MIN, i32::MIN + 7),
+        (307_787_665, 307_787_669),
+    ] {
+        let shown = ticks(min, max, 8);
+        assert!(shown.len() >= 5, "{shown:?}");
+        for (value, label) in shown {
+            assert_eq!(label, value.to_string());
+        }
+    }
+}
+
+/// Labels of an outside type that writes the plain number line up like those
+/// of `f32`, and are as exact.
+#[test]
+fn plain_numbers_of_types_outside_the_crate_are_labelled_like_f32() {
+    let shown = |ticks: Vec<(Quarters, String)>| -> Vec<String> {
+        ticks.into_iter().map(|t| t.1).collect()
+    };
+    assert_eq!(
+        shown(ticks(Quarters(0), Quarters(4), 3)),
+        ["0.0", "0.5", "1.0"]
+    );
+    let labels: Vec<String> = ticks(Count(1_700_000_000), Count(1_700_003_600), 5)
+        .into_iter()
+        .map(|t| t.1)
+        .collect();
+    assert_eq!(
+        labels,
+        ["1700000000", "1700001000", "1700002000", "1700003000"]
+    );
+}
+
+/// `N` values per unit
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
+struct Parts<const N: i32>(i32);
+
+impl<const N: i32> core::fmt::Display for Parts<N> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.format().as_str())
+    }
+}
+
+impl<const N: i32> AxisValue for Parts<N> {
+    fn to_f32(self) -> f32 {
+        self.0 as f32 / N as f32
+    }
+    fn from_f32(value: f32) -> Self {
+        Self((value * N as f32 + if value < 0.0 { -0.5 } else { 0.5 }) as i32)
+    }
+    fn nice_step(range: Self) -> Self {
+        Self::from_f32(f32::nice_step(range.to_f32()))
+    }
+    fn format(&self) -> heapless::String<16> {
+        self.to_f32().format()
+    }
+}
+
+/// Where a type holds the step only roughly, the label is the value of the
+/// tick with the decimals of the step, not the number of the tick.
+#[test]
+fn labels_of_a_step_held_roughly_show_the_value() {
+    fn check<const N: i32>(from: i32) {
+        // The step is 0.2, which no power of two holds
+        let shown = ticks(Parts::<N>(from * N), Parts::<N>(from * N + N), 6);
+        assert!(shown.len() >= 4, "{N}: {shown:?}");
+        for (value, label) in shown {
+            assert_eq!(label.find('.'), Some(label.len() - 2), "{N}: {label}");
+            let away = label.parse::<f32>().unwrap() - value.to_f32();
+            assert!(away.abs() <= 0.051, "{N}: {value:?} {label}");
+        }
+    }
+    check::<4>(3);
+    check::<256>(100);
+    check::<1024>(500);
+}
+
+/// A unit of `2 + 2^-K`: the step 2 is held as this value.
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
+struct Unit<const K: i32>(i32);
+
+impl<const K: i32> Unit<K> {
+    const SIZE: f32 = 2.0 + 1.0 / (1 << K) as f32;
+}
+
+impl<const K: i32> core::fmt::Display for Unit<K> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.format().as_str())
+    }
+}
+
+impl<const K: i32> AxisValue for Unit<K> {
+    fn to_f32(self) -> f32 {
+        self.0 as f32 * Self::SIZE
+    }
+    fn from_f32(value: f32) -> Self {
+        Self((value / Self::SIZE + 0.5) as i32)
+    }
+    fn nice_step(range: Self) -> Self {
+        Self::from_f32(f32::nice_step(range.to_f32()))
+    }
+    fn format(&self) -> heapless::String<16> {
+        self.to_f32().format()
+    }
+}
+
+/// A step that is only close to 2 is not counted as 2: that would label the
+/// tick at 20001.2 as 20000.
+#[test]
+fn a_step_close_to_a_nice_one_is_not_taken_for_it() {
+    fn check<const K: i32>(from: i32) {
+        let shown = ticks(Unit::<K>(from), Unit::<K>(from + 4), 6);
+        assert_eq!(shown.len(), 5, "{K}: {shown:?}");
+        for (value, label) in shown {
+            let away = label.parse::<f32>().unwrap() - value.to_f32();
+            assert!(away.abs() <= 0.5, "{K}: {} {label}", value.to_f32());
+        }
+    }
+    check::<6>(100);
+    check::<10>(1000);
+    check::<13>(10_000);
+}
+
+/// A tick that the type cannot hold is labelled with its value, also in the
+/// exponent form and where the two are close.
+#[test]
+fn ticks_the_type_does_not_hold_are_labelled_with_their_value() {
+    for (min, max, label) in [
+        (i32::MIN, i32::MIN + 118, "-2.14748e9"),
+        (i32::MAX - 7, i32::MAX, "2.14748e9"),
+    ] {
+        let shown = ticks(Count(min), Count(max), 9);
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].1, label);
+    }
+    // The step is 0.005 and the second tick 1/256
+    let shown = ticks(Parts::<256>(0), Parts::<256>(2), 2);
+    let labels: Vec<&str> = shown.iter().map(|t| t.1.as_str()).collect();
+    assert_eq!(labels, ["0.000", "0.004"]);
+}
+
+/// The step is recognised although dividing it by its power of ten does not
+/// give exactly 1, 2 or 5: the labels have all its digits.
+#[test]
+fn steps_beside_their_decimal_value_give_exact_labels() {
+    assert_eq!(
+        labels(2.321_907_8e-9, 2.321_908e-9, 14),
+        ["2.32190764e-9", "2.32190786e-9"]
+    );
+    assert_eq!(
+        labels(2.970_463_7e-34, 2.970_530_2e-34, 15)[..3],
+        ["2.970465e-34", "2.97047e-34", "2.970475e-34"]
+    );
+    assert_eq!(
+        labels(4.999_314e-35, 4.999_461e-35, 9)[..3],
+        ["4.99932e-35", "4.99934e-35", "4.99936e-35"]
+    );
+}
+
+/// Tick numbers from 2^24 on are calculated in two parts: the tick is still
+/// the `f32` nearest to its multiple.
+#[test]
+fn ticks_with_numbers_from_2_pow_24_are_at_their_multiple() {
+    for (min, max, count) in [
+        (9.780_596e-3f32, 9.780_597e-3, 3),
+        (4.758_522_4e9, 4.758_523e9, 7),
+        (9.416_639e-6, 9.416_64e-6, 6),
+        (5.348_226_8e-2, 5.348_227e-2, 18),
+    ] {
+        let shown = ticks(min, max, count);
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        for (value, label) in shown {
+            let next = f32::from_bits(value.to_bits() + 1);
+            let half = (f64::from(next) - f64::from(value)) / 2.0;
+            let away = label.parse::<f64>().unwrap() - f64::from(value);
+            assert!(away.abs() <= half, "{value:e} {label}");
+        }
+    }
+}
+
+/// Such a tick below 2^31 is labelled with the `f32` it is at, also below
+/// zero.
+#[test]
+fn plain_labels_with_numbers_from_2_pow_24_show_the_f32() {
+    assert_eq!(labels(-16_777_580.0, -16_777_580.0, 5), ["-16777580"]);
+    assert_eq!(labels(16_777_580.0, 16_777_580.0, 5), ["16777580"]);
+    assert_eq!(labels(4_193_099.8, 4_193_099.8, 11), ["4193099.8"]);
+}
