@@ -3,34 +3,64 @@
 One flash of the two boards will be judged with `hardware/run.sh check` and
 `hardware/measure-tables.sh`. Rehearsals without a board found that both accept
 some damaged logs, and that the guides have wrong or missing steps. Other plans
-hold these files, so the fixes are kept here as patches for their owners.
+hold these files, so the fixes were kept here as patches for their owners.
+Most have landed since; see "Status".
 
 **Nothing here was verified on hardware.** The logs are invented or come from the
 host reference, and the run-mode tests use fake tools. No board was used.
 
-Checked on 2026-12-30 against `main` at `d2af754`: all thirteen patches apply
-there in order, and `check-patches.sh` passes. Made for `b0995fb` (2026-12-26),
-10 to 13 for `a3fa701` (2026-12-28). Remade for `d2af754`:
+## Status
 
-- 02: only its context moved; its added and removed lines are the same.
-- 03, 04: `21b0e17` (NUL bytes), `03f355e` and `7411e8c` changed the script and
-  its self-test. Their rules and cases stay. The exit code 1 for a refused rerun
-  is on `main` since `7411e8c`, so 03 and 04 no longer add it.
-- 09: no longer changes `camera-check/README.md`; `6333346` took the size out of
-  the sentence it corrected.
-- 10, 11: `28e7a8f` (a fault right after `END`) changed the same lines of
-  `run.sh`. 11 also changes a case of `05a60a6`: a log of another board is now
-  an error, not a warning.
-- 12, 13: the check of `lit=` and the note about a rerun with another checksum
-  are on `main` since `7411e8c`, so they are left out. 13 also changes the case
-  `gap zeroref` of `bfca96b`: a time of 0 is now refused as impossible.
+Checked on 2027-01-02.
+
+| Patch | State | Landing commit |
+|---|---|---|
+| 01 | landed | `012cf66` `fix: run.sh check fails on a log of a failed or cut-off run` (PR #4776) |
+| 02 | landed | `012cf66` |
+| 03 | landed | `aab6143` `fix: measure-tables.sh exits 1 on a fault outside a block or another board` (PR #4770) |
+| 04 | landed | `aab6143` |
+| 05 | carried over by hand | `docs: the board guides describe the corrected run.sh and measure-tables.sh`, which added this table |
+| 06 | carried over by hand | the same commit |
+| 07 | landed in other words | `51a5c18` `docs: correct the shield bridges, FRDM pins, set-up order and sizes` (after `37d059d`) |
+| 08 | landed | `51a5c18` |
+| 09 | **open, in part** | - |
+| 10 | landed | `5f65f1e` `fix: run.sh flashes the new image, always detaches and reports bad answers` (PR #4776) |
+| 11 | landed | `5f65f1e` |
+| 12 | landed | `6376d83` `fix: measure-tables.sh exits 1 on mixed maths backends and impossible times` (PR #4770) |
+| 13 | landed | `6376d83` |
+
+- **Open: 09, the comment in `frdm-mcxa153/.cargo/config.toml` only.** It still
+  says that the inline flag shrinks the image from about 32 KiB to about 27 KiB.
+  The other parts of 09 add sizes of `bcdae5d` to `README.md` and `SHIELD.md`;
+  newer figures are there now (`db256b6`, `51a5c18`), so do not apply them.
+- 07: `SHIELD.md` prints the command in place of the size table, with newer
+  figures than the patch.
+- 01, 02 and 10 landed with small differences: `run.sh check` adds
+  `, <n> errors` to its summary line only when there are errors, and
+  `run-selftest.sh` has one more case for that line.
+- 05, 06: text that `main` had already replaced with newer text was left out,
+  such as the image sizes.
+- Later commits changed the scripts further: `c635e25` (PR #4776) and `0c0c069`
+  (`run.sh`, the messages of `probe-rs`), `f9b89a33` (`measure-tables.sh`, the
+  same messages) and `afc33d3` (`run.sh`, a panic before the first command). No
+  patch here holds them.
+
+`check-patches.sh`, run on the commit that added this table, **exits 1**
+(`FAIL`):
+
+- `does not apply` for 01, 02, 03, 04, 05, 06, 07, 09, 10 and 12. For all but
+  09 this is expected: the landed or current text differs from the patch.
+- `already in this commit` for 08, 11 and 13.
+- Two more `FAIL`, for the new cases of patches 02 and 04: their lists are
+  empty, because the patches do not apply and so add none.
+- The good logs, the three self-tests and shellcheck pass.
 
 ## Apply and check
 
-From the repository root, in the order of the numbers:
+The patches were made to be applied in the order of their numbers. At this
+commit that fails, see "Status"; do not apply them all.
 
 ```sh
-git apply hardware/session-patches/[0-9]*.patch
 hardware/session-patches/check-patches.sh [commit]      # default: HEAD
 ```
 
@@ -41,10 +71,10 @@ with 01 to 04 in place, but without 10 and 12), that a good log
 of each board passes both scripts, and that shellcheck is silent. It takes two
 to three minutes, because the mock test waits for timeouts. The mock test builds
 chart-bench in a target directory of its own, and the script checks that it did.
-A patch that has landed
+A patch that has landed unchanged
 is a `note`. It exits 0 if all is well, 1 if a check failed and 2 if it could
 not run (no such commit, or the host reference does not build). Delete this
-directory when all have landed.
+directory when the open part of 09 has landed or been dropped.
 
 ## The patches
 
@@ -202,11 +232,6 @@ it.
 - `WARNING`, with the exit status left alone, for a time under half or over twice
   the median (a lost digit), and a chart block with fewer than 4 kept runs.
 
-### Until they land
-
-In a board session: unset `CARGO_TARGET_DIR`, read stderr as well as the exit
-status, set `RUN_RAWLOG`, and run `usbip port` after any Ctrl-C.
-
 ### What cannot be judged without a board
 
 Both would change the serial protocol, so they are needs, not patches:
@@ -225,24 +250,3 @@ without that line.
 
 `run.sh` kept only the FRDM's last `READY` line, without the backend. `6809361`
 has fixed that: both lines are printed, and `run_sh_mock.sh` tests it.
-
-## Conflicts with results in review
-
-Trial merges of the patched `d2af754` on 2026-12-30, with the branches
-`connected/...` that the clone held and that change one of the patched files.
-**The clone did not hold every branch**, so others may conflict.
-
-| Branch `connected/...` | Conflicts with | State |
-|---|---|---|
-| `01a2a040-...` | 01, 02, 10, 11 | Its commits are on `main` as `05a60a6` and `28e7a8f` |
-| `01a2b69b-...` | 03, 04, 12, 13 | Its commits are on `main` as `03f355e` and `bfca96b`; it conflicts with `main` too |
-| `01a2b702-e31d-...`, `01a2bb7c-8457-...` | 03, 04, 12, 13 | Their commit for the script is on `main` as `7411e8c` |
-| `01a2bb0c-...`, `01a2bb14-...`, `01a2bb22-...`, `01a2bb3f-...`, `01a2bb59-...` | 07 | Their change of `SHIELD.md` is on `main` as `37d059d`; they conflict with `main` in other files |
-
-Each is an older copy of what `main` has, so in the patched files keep the
-patched side. Three branches conflict with `main` in `camera-check/README.md`,
-which no patch changes any more.
-
-Of the branches listed here on 2026-12-27, the clone held none that still
-conflicts with a patch. `01a2ae24-...` (`30e420c`), which conflicted with 07 on
-2026-12-26, was not in it and was not checked again.
