@@ -173,11 +173,9 @@ pub struct ConnectionStyle<C: PixelColor> {
     pub color: C,
     /// Line width in pixels, at most 512. A width of 0 draws no line.
     ///
-    /// **Long thick lines are drawn thinner:** embedded-graphics would
-    /// overflow on them. While a segment's length times the width, both in
-    /// pixels, is above 8192, the width is halved (rounded down) for that
-    /// segment. For example, a segment of 300 pixels keeps widths up to 27, but
-    /// 28 is drawn as 14, 40 as 20, 100 as 25 and 512 as 16. A segment longer
+    /// **Very wide lines are drawn thinner:** embedded-graphics would overflow
+    /// on them. A segment of `length` pixels is at most `23170 / length - 1`
+    /// pixels wide: 230 for 100 pixels, 71 for 320 pixels. A segment longer
     /// than 8192 pixels is not drawn at all.
     pub width: u32,
     /// Line pattern
@@ -953,11 +951,13 @@ where
             if len2 > 1 << 26 {
                 return Ok(());
             }
+            // Its stepping goes less than one width further than that product
+            // before it stops, so what has to fit is the value for `width + 1`.
             let mut line_style = line_style;
             while line_style.stroke_width > 1
-                && (2 * line_style.stroke_width as i64).pow(2) * len2 > 1 << 28
+                && (2 * (line_style.stroke_width as i64 + 1)).pow(2) * len2 > i32::MAX as i64
             {
-                line_style.stroke_width /= 2;
+                line_style.stroke_width -= 1;
             }
             Line::new(p1, p2)
                 .into_styled(line_style)

@@ -523,16 +523,16 @@ fn very_wide_long_line_does_not_panic() {
 #[test]
 fn thinned_long_line_stays_thick() {
     let mut screen = Screen::sized(320, 200);
-    line(rect(10, 100, 301, 1), false, false, 30, &mut screen);
+    line(rect(10, 100, 301, 1), false, false, 100, &mut screen);
     // A lower bound only: how far the line is thinned is not pinned.
     assert!(screen.of(GREEN).iter().filter(|p| p.0 == 160).count() >= 10);
 }
 
 #[test]
 fn line_at_the_thinning_limit_keeps_its_width() {
-    // (2 * 32)^2 * 256^2 == 1 << 28: the last product that is not thinned.
+    // (2 * (89 + 1))^2 * 256^2 still fits into an i32, with 90 it does not.
     let mut screen = Screen::sized(320, 200);
-    line(rect(10, 100, 257, 1), false, false, 32, &mut screen);
+    line(rect(10, 100, 257, 1), false, false, 89, &mut screen);
     let column = screen.of(GREEN).iter().filter(|p| p.0 == 138).count();
-    assert_eq!(column, 32);
+    assert_eq!(column, 89);
 }

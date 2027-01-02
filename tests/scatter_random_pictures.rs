@@ -1151,12 +1151,12 @@ fn squared_length(p: Point) -> i32 {
     p.x * p.x + p.y * p.y
 }
 
-/// The pixels of a solid connection line. Its width is halved while length
-/// times width is above 8192.
+/// The pixels of a solid connection line. It is thinned while
+/// `(width + 1) * length` is above what embedded-graphics can stroke.
 fn line_pixels(a: Point, b: Point, mut width: u32) -> impl Iterator<Item = Point> {
     let squared = i64::from(squared_length(b - a));
-    while squared * i64::from(width).pow(2) > 8192 * 8192 {
-        width /= 2;
+    while width > 1 && squared * (2 * (i64::from(width) + 1)).pow(2) > i64::from(i32::MAX) {
+        width -= 1;
     }
     Line::new(a, b)
         .into_styled(PrimitiveStyle::with_stroke(color(LINE), width))
