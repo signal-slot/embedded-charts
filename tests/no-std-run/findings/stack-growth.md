@@ -1,12 +1,12 @@
 # Stack growth of the line chart with axes, grid and legend
 
-**State:** open on main (`1e0c9fd`). The [patch](#patch) is not applied: `src/` is
-held by other work.
+**State:** fixed, by the commit "fix: build grids without a second copy on the
+stack". `GridBuilder::build` no longer needs the 672 bytes that brought no benefit,
+and the budget of `line_axes_grid_legend` is 2752 bytes instead of 2464, for the
+growth that is the [price of wanted changes](#the-rest-of-the-growth).
 
-[`stack/check.sh`](../stack/README.md) fails for one operation,
-`line_axes_grid_legend`, on both targets with every maths backend. Its budget stays
-at 2464 bytes, because most of the excess has no benefit: 672 bytes come from a
-second copy of both grids in `GridBuilder::build`. The patch removes them.
+Before, [`stack/check.sh`](../stack/README.md) failed for this one operation, on
+both targets with every maths backend.
 
 **These are emulator results, not on-board results.** thumbv6m code runs on QEMU
 `mps2-an385`, a Cortex-M3, and riscv32imac code on QEMU's `virt` machine
@@ -14,26 +14,28 @@ second copy of both grids in `GridBuilder::build`. The patch removes them.
 
 | `line_axes_grid_legend`, bytes | thumbv6m | riscv32imac |
 | --- | --: | --: |
-| Near `b89f979`, where the budget was measured | 2240 | 2076 |
-| main | 3172 | 2920 |
-| main with the patch | **2500** | **2248** |
-| budget | 2464 | 2464 |
+| Near `b89f979`, where the first budget was measured | 2240 | 2076 |
+| Before the fix (`7506934`) | 3172 | 2920 |
+| With the fix | **2500** | **2248** |
+| Before the fix, Rust 1.88.0 | 3236 | 2968 |
+| With the fix, Rust 1.88.0 | 2524 | 2264 |
+| Budget | 2752 | 2752 |
 
 All five backends give the same figures.
 
 ## The cause
 
 Commit `65e2dc8`, "fix: draw grids in the style of their grid system", in
-`GridBuilder::build` (`src/grid/builder.rs:171`): **+672 bytes** on both targets
+`GridBuilder::build` (`src/grid/builder.rs`): **+672 bytes** on both targets
 with every backend, thumbv6m 2460 to 3132, riscv32imac 2184 to 2856.
 
-The fix is right: a style set on the system must reach its grids. But `build` hands
-it down by changing `self` and then moves the grids into the result. The figures
-fit a second copy of both grids, and a program that sets no style pays too, such as
-the one measured here.
+That commit is right: a style set on the system must reach its grids. But `build`
+handed it down by changing `self` and then moved the grids into the result. The
+figures fit a second copy of both grids, and a program that set no style paid too,
+such as the one measured here.
 
 The commit message accepts about 700 bytes. They are not the price of the fix: a
-`build` without any hand-down measures the same 2500 and 2248 bytes as the patch.
+`build` without any hand-down measures the same 2500 and 2248 bytes as the fix.
 
 ## The rest of the growth
 
@@ -61,92 +63,49 @@ thumbv6m with `floating-point`:
 `28c8d2f` is the only other large one. It writes labels from the number of the tick
 in integers, so that an axis over 1700000000 is labelled correctly.
 
-**The patch alone does not turn the check green**: 2500 is 36 bytes over the budget.
-The commit that lands it should also set the budget to **2752**, which the rule of
-the stack README gives for 2500, and name `28c8d2f` as the main reason.
+So the fix alone did not turn the check green: 2500 was 36 bytes over the old
+budget. The new one, 2752, is what the rule of the stack README gives for 2500;
+`28c8d2f` is the main reason for the increase.
 
-## Patch
+## The fix
 
-Base `1e0c9fd`. It builds the system first and hands the style down inside it, with
-the code that `GridSystem::set_style` already has. Save the block as a file and run
-`git apply <file>` in the root of the repository.
+`build` makes the `GridSystem` first and hands the style down inside it. Pictures
+and the public API are the same; `tests/grid_dashed_order.rs` and
+`tests/grid_system_style.rs` cover the order of `dashed()`, `style()` and the grids.
 
-```diff
-diff --git a/src/grid/builder.rs b/src/grid/builder.rs
-index 4c3c07e2..94b6126a 100644
---- a/src/grid/builder.rs
-+++ b/src/grid/builder.rs
-@@ -168,23 +168,19 @@ where
-     }
- 
-     /// Build the grid system
--    pub fn build(mut self) -> GridSystem<C> {
--        // The grids draw with the style they hold, so it is handed down. In
--        // place, because moving the grids once more takes a lot of stack.
--        if self.styled {
--            if let Some(ref mut grid) = self.horizontal_grid {
--                grid.inherit_style(&self.style);
--            }
--            if let Some(ref mut grid) = self.vertical_grid {
--                grid.inherit_style(&self.style);
--            }
--        }
--        GridSystem {
-+    pub fn build(self) -> GridSystem<C> {
-+        // The grids draw with the style they hold, so it is handed down. In the
-+        // finished system: changing `self` first costs a copy of both grids.
-+        let mut system = GridSystem {
-             horizontal: self.horizontal_grid,
-             vertical: self.vertical_grid,
-             style: self.style,
-             enabled: self.enabled,
-+        };
-+        if self.styled {
-+            system.hand_down_style();
-         }
-+        system
-     }
- }
- 
-diff --git a/src/grid/mod.rs b/src/grid/mod.rs
-index 1ece6ce8..4bed35c4 100644
---- a/src/grid/mod.rs
-+++ b/src/grid/mod.rs
-@@ -133,6 +133,11 @@ impl<C: PixelColor> GridSystem<C> {
-     /// style of the system.
-     pub fn set_style(&mut self, style: GridStyle<C>) {
-         self.style = style;
-+        self.hand_down_style();
-+    }
-+
-+    /// Give the style to every grid without one of its own
-+    fn hand_down_style(&mut self) {
-         if let Some(ref mut grid) = self.horizontal {
-             grid.inherit_style(&self.style);
-         }
-```
-
-Tested on a copy of `1e0c9fd` with the patch:
+Measured on `7506934` with rustc 1.101.0 and 1.88.0:
 
 - `stack/check.sh` with all five backends: every other figure and every checksum is
-  unchanged. With the budget 2752, `stack/selftest.sh` passes.
+  unchanged, with both versions. It passes with 1.101.0. With 1.88.0 the operations
+  that the stack README names still exceed their budgets, as before.
 - `scripts/stack_usage_charts.sh --check` (Cortex-M33 code on QEMU `mps2-an505`)
-  passes. **On main it fails**: `legendaxesgrid` uses 5176 bytes, its limit is 5160.
-  All frames are the same.
-- `cargo test` and `cargo test --all-features` pass, among them
-  `tests/grid_system_style.rs`; so do fmt, clippy with `-D warnings`, the check with
-  Rust 1.88.0 and the `thumbv6m-none-eabi` build.
+  passes with both. Before, it failed with 1.101.0: `legendaxesgrid` used 5176
+  bytes, its limit is 5160. All 35 frames are the same.
 
-| Cortex-M33 scenario, bytes | main | with the patch |
-| --- | --: | --: |
-| `legendaxesgrid` | 5176 | 4496 |
-| `linetickgrid`, `linedatagrid` | 4792 | 4120 |
-| `scattertickgrid` | 4824 | 4136 |
-| `curvemax` | 7468 | 6764 |
-| `panelcustomgrid` | 4824 | 4776 |
-| `griddashed` | 4540 | **4644** |
+These scenarios of that script changed; the other 27 did not:
 
-Two costs: a chart with a dashed grid needs 104 bytes more (its limit is 5848), and
-the stack check's images grow by 228 to 264 bytes of flash.
+| Bytes | 1.101.0 before | after | 1.88.0 before | after |
+| --- | --: | --: | --: | --: |
+| `legendaxesgrid` | 5176 | 4496 | 5136 | 4432 |
+| `linetickgrid`, `linedatagrid` | 4792 | 4120 | 4848 | 4168 |
+| `scattertickgrid` | 4824 | 4136 | 4896 | 4208 |
+| `curvemax` | 7468 | 6764 | 7240 | 6536 |
+| `panelcustomgrid` | 4824 | 4776 | 5176 | 4800 |
+| `gridonly` | 4644 | 4644 | 3932 | **3940** |
+| `griddashed` | 4540 | **4644** | 3848 | **3940** |
 
-No stored patch under `findings/` changes `src/grid/builder.rs`.
+Costs:
+
+- A chart with only a dashed grid needs about 100 bytes more; the limit of
+  `griddashed` is 5848.
+- With `dashed()` added to the script's other grids, in a scratch copy,
+  `legendaxesgrid`, `linetickgrid` and `scattertickgrid` still save 672 to 704
+  bytes, but `curvemax` nothing (7476 before and after with 1.101.0).
+  `panelcustomgrid` then needs 304 bytes more with 1.101.0 (4728 to 5032) and 408
+  fewer with 1.88.0. Every frame is the same before and after.
+
+The stack check's images are 188 to 224 bytes of flash smaller (1.101.0).
+
+Two other shapes gave no better figures: a clone of the style passed to
+`GridSystem::set_style` measures the same, and an early return for a builder without
+a style saves 8 bytes in `griddashed` but costs 32 in `panelcustomgrid` with 1.88.0.

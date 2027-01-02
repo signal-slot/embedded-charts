@@ -168,23 +168,24 @@ where
     }
 
     /// Build the grid system
-    pub fn build(mut self) -> GridSystem<C> {
-        // The grids draw with the style they hold, so it is handed down. In
-        // place, because moving the grids once more takes a lot of stack.
-        if self.styled {
-            if let Some(ref mut grid) = self.horizontal_grid {
-                grid.inherit_style(&self.style);
-            }
-            if let Some(ref mut grid) = self.vertical_grid {
-                grid.inherit_style(&self.style);
-            }
-        }
-        GridSystem {
+    pub fn build(self) -> GridSystem<C> {
+        // The grids draw with the style they hold, so it is handed down. In the
+        // finished system: changing `self` first costs a copy of both grids.
+        let mut system = GridSystem {
             horizontal: self.horizontal_grid,
             vertical: self.vertical_grid,
             style: self.style,
             enabled: self.enabled,
+        };
+        if self.styled {
+            if let Some(ref mut grid) = system.horizontal {
+                grid.inherit_style(&system.style);
+            }
+            if let Some(ref mut grid) = system.vertical {
+                grid.inherit_style(&system.style);
+            }
         }
+        system
     }
 }
 
